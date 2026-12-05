@@ -1,8 +1,8 @@
 // Service worker: app funciona offline e guarda as imagens das cartas já vistas.
-const VERSION = 'v5';
+const VERSION = 'v6';
 const SHELL = `shell-${VERSION}`;
 const IMAGES = 'card-images-v1';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'data/cards.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
+const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'data/cards.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'js/cloud.js', 'js/firebase-config.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -14,8 +14,8 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Imagens das cartas: cache primeiro (não mudam).
-  if (url.hostname === 'assets.tcgdex.net' || url.hostname === 'fonts.gstatic.com' || url.hostname === 'fonts.googleapis.com') {
+  // Imagens das cartas, fontes e a biblioteca do Firebase (versão fixa): cache primeiro.
+  if (url.hostname === 'assets.tcgdex.net' || url.hostname === 'fonts.gstatic.com' || url.hostname === 'fonts.googleapis.com' || (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/'))) {
     e.respondWith(caches.open(IMAGES).then(async (c) => {
       const hit = await c.match(req);
       if (hit) return hit;

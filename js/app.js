@@ -72,14 +72,18 @@
     if (saved && saved.owned) state = { owned: saved.owned, ts: saved.ts || {}, settings: { ...defaults, ...(saved.settings || {}) } };
   } catch { /* armazenamento indisponível */ }
 
+  // Migração: cada idioma tem o próprio progresso. Marcações antigas (sem idioma) vão para o português.
+  for (const k of Object.keys(state.owned)) if (!/^(pt|en):/.test(k)) { state.owned['pt:' + k] = 1; delete state.owned[k]; }
+  for (const k of Object.keys(state.ts)) if (!/^(pt|en):/.test(k)) { state.ts['pt:' + k] = state.ts[k]; delete state.ts[k]; }
+
   // Migração: Normal de cartas Foil+Reverse virou variante extra ("X:normal+promo").
   for (const k of Object.keys(state.owned)) {
-    const m = k.match(/^(.+)\/([^/]+)\/N$/);
+    const m = k.match(/^(pt|en):(.+)\/([^/]+)\/N$/);
     if (!m) continue;
-    const set = DATA.sets.find((s) => s.id === m[1]);
-    const card = set && set.cards.find((c) => c.n === m[2]);
+    const set = DATA.sets.find((s) => s.id === m[2]);
+    const card = set && set.cards.find((c) => c.n === m[3]);
     if (card && !card.v.includes('N') && card.v.includes('X:normal+promo')) {
-      const nk = `${m[1]}/${m[2]}/X:normal+promo`;
+      const nk = `${m[1]}:${m[2]}/${m[3]}/X:normal+promo`;
       delete state.owned[k];
       state.owned[nk] = 1;
       state.ts[k] = state.ts[nk] = Date.now();
@@ -97,7 +101,9 @@
   }
   window.addEventListener('pagehide', () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {} });
 
-  const okey = (setId, n, v) => `${setId}/${n}/${v}`;
+  const okey = (setId, n, v) => `${state.settings.lang === 'en' ? 'en' : 'pt'}:${setId}/${n}/${v}`;
+  const langPrefix = () => (state.settings.lang === 'en' ? 'en:' : 'pt:');
+  const LANG_NAME = { pt: 'português', en: 'inglês' };
   function setOwnedKey(k, on) {
     if (on) state.owned[k] = 1; else delete state.owned[k];
     state.ts[k] = Date.now();
@@ -264,7 +270,7 @@
     const otherSets = visible.filter((s) => !main_.includes(s));
     main.innerHTML = `
       <section class="hero-sum">
-        <h2>Bloco Mega Evolução</h2>
+        <h2>Bloco Mega Evolução <span class="lang-tag">${isPt() ? 'em português' : 'em inglês'}</span></h2>
         <p>Toque numa coleção e marque as variantes que você tem. Cada ficha abaixo da carta é uma versão diferente: Normal, Foil, Reverse, padrões de Poké Ball e as raras de arte especial.</p>
         <div class="sum-stats">
           <div><b>${pctTxt(total ? have / total : 0)}</b><span>do master set</span></div>
@@ -273,10 +279,11 @@
           <div><b>${done}</b><span>coleções completas</span></div>
         </div>
       </section>
+      ${cloud.configured && !cloud.user && syncStatus !== 'loading' ? `<div class="signin-banner"><div><strong>Sincronize celular e computador</strong><span>Entre com o Google para salvar o progresso na sua conta.</span></div><button class="btn google" data-signin>${GOOGLE_G}Entrar</button></div>` : ''}
       ${mainSets.length ? `<div class="section-label">Coleções principais</div><div class="sets">${mainSets.map(card).join('')}</div>` : ''}
       ${otherSets.length ? `<div class="section-label">Promos e especiais</div><div class="sets">${otherSets.map(card).join('')}</div>` : ''}
       ${!visible.length ? `<div class="empty"><b>Nenhuma coleção visível</b>Ative coleções em <a href="#/ajustes">Ajustes</a>.</div>` : ''}
-      <p class="foot">Dados: TCGdex, atualizados em ${esc(DATA.generated.split('-').reverse().join('/'))}. ${sync.token ? 'Progresso sincronizado com o GitHub.' : 'Seu progresso fica salvo neste aparelho. Para usar no celular e no computador, ative a sincronização em <a href="#/ajustes">Ajustes</a>.'}</p>`;
+      <p class="foot">Dados: TCGdex, atualizados em ${esc(DATA.generated.split('-').reverse().join('/'))}. ${cloud.user ? 'Progresso sincronizado com sua conta do Google.' : 'Seu progresso fica salvo neste aparelho.'}</p>`;
   }
 
   /* ---------------- Coleção ---------------- */
@@ -670,11 +677,11 @@
     if (current.view === 'set') {
       const y = window.scrollY;
       setChrome({ back: true, title: sname(current.set), codeTxt: `${code(current.set)} · ${fmtDate(current.set.date)}`, setMode: true });
-      renderSet(); window.scrollTo(0, y);
+      renderCats(); updateProgress(); renderSet(); window.scrollTo(0, y);
       if (!$('#sheet').hidden && sheetIdx != null) renderSheet();
     } else if (current.view === 'settings') renderSettings();
     else renderHome();
-    toast(isPt() ? 'Cartas em português' : 'Cartas em inglês');
+    toast(isPt() ? 'Coleção em português' : 'Coleção em inglês');
   }
   $('#btn-lang').addEventListener('click', () => setLang(isPt() ? 'en' : 'pt'));
 
@@ -684,7 +691,9 @@
     setChrome({ back: true, title: 'Ajustes' });
     const s = state.settings;
     const hidden = new Set(s.hidden);
-    const count = Object.keys(state.owned).length;
+    const lp = langPrefix();
+    const count = Object.keys(state.owned).filter((k) => k.startsWith(lp)).length;
+    const countOther = Object.keys(state.owned).length - count;
     main.innerHTML = `<div class="settings">
       <div class="panel" id="sync-panel">${syncPanelHtml()}</div>
 
@@ -725,7 +734,8 @@
 
       <div class="panel">
         <h3>Backup</h3>
-        <div class="opt"><div><strong>${count.toLocaleString('pt-BR')} variantes marcadas</strong>
+        <div class="opt"><div><strong>${count.toLocaleString('pt-BR')} variantes marcadas em ${LANG_NAME[lp.slice(0, 2)]}</strong>
+          <small>${countOther.toLocaleString('pt-BR')} em ${LANG_NAME[lp === 'pt:' ? 'en' : 'pt']}. Cada idioma é uma coleção separada.</small>
           <small>Cópia de segurança em arquivo ou texto. Importar soma ao que já existe, sem apagar nada.</small></div></div>
         <div class="btn-row">
           <button class="btn primary" id="btn-export">Exportar backup</button>
@@ -733,7 +743,7 @@
           <input type="file" id="file-import" accept=".json,application/json" hidden>
           <button class="btn" id="btn-copy">Copiar como texto</button>
           <button class="btn" id="btn-paste">Colar texto</button>
-          <button class="btn danger" id="btn-reset">Apagar tudo</button>
+          <button class="btn danger" id="btn-reset">Apagar progresso em ${LANG_NAME[lp.slice(0, 2)]}</button>
         </div>
         <div id="paste-box" hidden style="padding-bottom:12px">
           <textarea id="paste-in" placeholder="Cole aqui o texto do backup" style="width:100%;height:120px;font:12px var(--f-mono);background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:10px"></textarea>
@@ -771,18 +781,18 @@
     reset.addEventListener('click', () => {
       if (!reset.classList.contains('armed')) {
         reset.classList.add('armed'); reset.textContent = 'Toque de novo para apagar';
-        setTimeout(() => { reset.classList.remove('armed'); reset.textContent = 'Apagar tudo'; }, 4000);
+        setTimeout(() => { reset.classList.remove('armed'); reset.textContent = `Apagar progresso em ${LANG_NAME[lp.slice(0, 2)]}`; }, 4000);
         return;
       }
-      const before = Object.keys(state.owned);
+      const before = Object.keys(state.owned).filter((k) => k.startsWith(lp));
       for (const k of before) setOwnedKey(k, false);
       save(); renderSettings();
-      toast('Progresso apagado', { undo: () => { for (const k of before) setOwnedKey(k, true); save(); renderSettings(); } });
+      toast(`Progresso em ${LANG_NAME[lp.slice(0, 2)]} apagado`, { undo: () => { for (const k of before) setOwnedKey(k, true); save(); renderSettings(); } });
     });
   }
 
   function backupText() {
-    return JSON.stringify({ app: 'masterset-mega', version: 1, exported: new Date().toISOString(), owned: Object.keys(state.owned).sort(), settings: state.settings });
+    return JSON.stringify({ app: 'masterset-mega', version: 3, exported: new Date().toISOString(), owned: Object.keys(state.owned).sort(), settings: state.settings });
   }
   function exportBackup() {
     const blob = new Blob([backupText()], { type: 'application/json' });
@@ -798,37 +808,22 @@
     try { data = JSON.parse(text); } catch { toast('Arquivo inválido: não é um backup deste app', { error: true }); return; }
     if (!data || data.app !== 'masterset-mega' || !Array.isArray(data.owned)) { toast('Arquivo inválido: não é um backup deste app', { error: true }); return; }
     const added = [];
-    for (const k of data.owned) if (typeof k === 'string' && /^[^/]+\/[^/]+\/[^/]+$/.test(k) && !state.owned[k]) { setOwnedKey(k, true); added.push(k); }
+    for (let k of data.owned) {
+      if (typeof k !== 'string') continue;
+      if (/^[^:/]+\/[^/]+\/[^/]+$/.test(k)) k = langPrefix() + k; // backup antigo, sem idioma
+      if (/^(pt|en):[^/]+\/[^/]+\/[^/]+$/.test(k) && !state.owned[k]) { setOwnedKey(k, true); added.push(k); }
+    }
     if (data.settings) state.settings = { ...defaults, ...data.settings };
     save(); applyTheme(); syncLangBtn(); renderSettings();
     toast(`Backup importado: ${added.length} variantes novas somadas`, { undo: () => { for (const k of added) setOwnedKey(k, false); save(); renderSettings(); } });
   }
 
-  /* ---------------- Sincronização (Gist secreto no GitHub) ---------------- */
-  // Cada variante guarda [tenho?, quando mudou]. Ao juntar dois aparelhos, vale a mudança mais recente.
-  const SYNC_KEY = 'masterset-mega-sync';
-  const GIST_FILE = 'masterset-mega.json';
-  const GH = 'https://api.github.com';
-  const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Master%20Set%20Mega';
-  let sync = { token: '', gistId: '', user: '', last: 0 };
-  try { sync = { ...sync, ...(JSON.parse(localStorage.getItem(SYNC_KEY) || '{}')) }; } catch {}
-  let syncStatus = sync.token ? 'idle' : 'off', syncError = '', syncBusy = false, syncAgain = false, syncTimer;
-  const saveSync = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch {} };
-
-  async function gh(path, opts = {}) {
-    const res = await fetch(GH + path, {
-      ...opts,
-      cache: 'no-store',
-      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${sync.token}`, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
-    });
-    if (res.status === 401) throw Object.assign(new Error('Token inválido ou expirado. Gere um novo e conecte de novo.'), { auth: true });
-    if (res.status === 403 || res.status === 404) {
-      const body = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(res.status === 404 ? 'Gist não encontrado. Ele foi apagado?' : (body.message || 'Acesso negado pelo GitHub. O token precisa da permissão “gist”.')), { gone: res.status === 404, auth: res.status === 403 });
-    }
-    if (!res.ok) throw new Error(`GitHub respondeu ${res.status}`);
-    return res.status === 204 ? null : res.json();
-  }
+  /* ---------------- Sincronização (login com Google via Firebase) ---------------- */
+  // Cada variante guarda [tenho?, quando mudou]. Ao juntar aparelhos, vale a mudança mais recente.
+  // Nuvem: documento users/{uid} no Firestore, com as marcações num único campo JSON.
+  const KEY_RE = /^(pt|en):[^/]+\/[^/]+\/[^/]+$/;
+  const cloud = { api: null, user: null, unsub: null, configured: !!window.FIREBASE_CONFIG };
+  let syncStatus = 'off', syncError = '', syncTimer, pushing = false, pushAgain = false, lastSync = 0;
 
   function localMarks() {
     const marks = {};
@@ -836,14 +831,13 @@
     for (const k of Object.keys(state.owned)) if (!marks[k]) marks[k] = [1, 0];
     return marks;
   }
-  const remoteContent = () => JSON.stringify({ app: 'masterset-mega', version: 2, updated: new Date().toISOString(), marks: localMarks() });
+  const parseMarks = (data) => { try { return JSON.parse((data && data.marks) || '{}'); } catch { return {}; } };
 
-  // Junta o remoto no local. Retorna { changed: local mudou, push: remoto está desatualizado }.
-  function mergeRemote(remote) {
-    const r = (remote && remote.marks) || {};
+  // Junta as marcações remotas no local. Retorna { changed: local mudou, push: nuvem está desatualizada }.
+  function mergeRemote(r) {
     let changed = false, push = false;
-    for (const [k, val] of Object.entries(r)) {
-      if (!Array.isArray(val) || !/^[^/]+\/[^/]+\/[^/]+$/.test(k)) continue;
+    for (const [k, val] of Object.entries(r || {})) {
+      if (!Array.isArray(val) || !KEY_RE.test(k)) continue;
       const on = !!val[0], t = +val[1] || 0;
       const lt = k in state.ts ? state.ts[k] : (state.owned[k] ? 0 : -1);
       const lon = !!state.owned[k];
@@ -853,69 +847,57 @@
         if (on !== lon) changed = true;
       }
     }
-    const mine = localMarks();
-    for (const [k, [on, t]] of Object.entries(mine)) {
-      const rv = r[k];
+    for (const [k, [on, t]] of Object.entries(localMarks())) {
+      const rv = r && r[k];
       if (!rv || (+rv[1] || 0) < t || (!!rv[0] !== !!on)) { push = true; break; }
     }
     return { changed, push };
   }
 
-  async function findOrCreateGist() {
-    for (let page = 1; page <= 10; page++) {
-      const list = await gh(`/gists?per_page=100&page=${page}`);
-      const hit = list.find((g) => g.files && g.files[GIST_FILE]);
-      if (hit) return hit.id;
-      if (list.length < 100) break;
-    }
-    const g = await gh('/gists', { method: 'POST', body: JSON.stringify({
-      description: 'Master Set Mega — progresso (gerado pelo app)', public: false, files: { [GIST_FILE]: { content: remoteContent() } },
-    }) });
-    return g.id;
+  function persistLocal() { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {} }
+
+  function onRemoteData(data) {
+    const { changed, push } = mergeRemote(parseMarks(data));
+    if (changed) { persistLocal(); refreshAfterRemote(); }
+    lastSync = Date.now();
+    if (push) scheduleSync(300);
+    else if (syncStatus !== 'pending' && !pushing) setSyncStatus('ok');
   }
 
-  async function readGist() {
-    const g = await gh(`/gists/${sync.gistId}`);
-    const f = g.files && g.files[GIST_FILE];
-    if (!f) return {};
-    let text = f.content;
-    if (f.truncated && f.raw_url) text = await (await fetch(f.raw_url, { cache: 'no-store' })).text();
-    try { return JSON.parse(text || '{}'); } catch { return {}; }
-  }
-
-  async function syncNow({ quiet = true } = {}) {
-    if (!sync.token) return;
-    if (syncBusy) { syncAgain = true; return; }
-    syncBusy = true; syncAgain = false;
+  async function pushNow({ quiet = true } = {}) {
+    if (!cloud.user) return;
+    if (pushing) { pushAgain = true; return; }
+    pushing = true; pushAgain = false;
     setSyncStatus('syncing');
+    let changed = false;
     try {
-      if (!sync.gistId) { sync.gistId = await findOrCreateGist(); saveSync(); }
-      let remote;
-      try { remote = await readGist(); }
-      catch (e) { if (!e.gone) throw e; sync.gistId = await findOrCreateGist(); saveSync(); remote = await readGist(); }
-      const { changed, push } = mergeRemote(remote);
-      if (changed) { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {} refreshAfterRemote(); }
-      if (push) await gh(`/gists/${sync.gistId}`, { method: 'PATCH', body: JSON.stringify({ files: { [GIST_FILE]: { content: remoteContent() } } }) });
-      sync.last = Date.now(); saveSync();
-      syncError = '';
+      await cloud.api.update(cloud.user.uid, (data) => {
+        const res = mergeRemote(parseMarks(data));
+        changed = changed || res.changed;
+        if (!res.push && data) return null;
+        return { app: 'masterset-mega', version: 3, updated: new Date().toISOString(), marks: JSON.stringify(localMarks()) };
+      });
+      if (changed) { persistLocal(); refreshAfterRemote(); }
+      lastSync = Date.now(); syncError = '';
       setSyncStatus('ok');
-      if (!quiet) toast(changed ? 'Sincronizado: progresso atualizado' : 'Sincronizado');
+      if (!quiet) toast('Sincronizado');
     } catch (e) {
-      const offline = !navigator.onLine || e instanceof TypeError;
-      syncError = offline ? 'Sem conexão. As marcações ficam guardadas e sobem quando voltar a internet.' : e.message;
+      const offline = !navigator.onLine || /unavailable|network|offline/i.test(e.code || e.message || '');
+      syncError = offline ? 'Sem conexão. As marcações ficam guardadas e sobem quando a internet voltar.'
+        : /permission/i.test(e.code || '') ? 'O Firebase recusou o acesso. Confira as regras do Firestore.' : (e.message || 'Erro ao sincronizar');
       setSyncStatus(offline ? 'offline' : 'error');
-      if (!quiet) toast(offline ? 'Sem conexão para sincronizar' : e.message, { error: true });
+      if (!quiet) toast(offline ? 'Sem conexão para sincronizar' : syncError, { error: true });
     } finally {
-      syncBusy = false;
-      if (syncAgain) scheduleSync(300);
+      pushing = false;
+      if (pushAgain) scheduleSync(300);
     }
   }
 
-  function scheduleSync(ms = 1500) {
-    if (!sync.token) return;
+  function scheduleSync(ms = 1200) {
+    if (!cloud.user) return;
     clearTimeout(syncTimer);
     if (syncStatus !== 'syncing') setSyncStatus('pending');
-    syncTimer = setTimeout(() => syncNow(), ms);
+    syncTimer = setTimeout(() => pushNow(), ms);
   }
 
   function refreshAfterRemote() {
@@ -924,106 +906,120 @@
       renderSet(); updateProgress(); renderCats(); window.scrollTo(0, y);
       if (!$('#sheet').hidden && sheetIdx != null) renderSheet();
     } else if (current.view === 'home') renderHome();
+    else if (current.view === 'settings') { const c = $('#sync-status'); if (c) c.innerHTML = syncStatusHtml(); }
   }
 
-  const SYNC_LABEL = { off: 'Desligada', idle: 'Conectado', pending: 'Alterações a enviar…', syncing: 'Sincronizando…', ok: 'Sincronizado', offline: 'Sem conexão', error: 'Erro' };
+  async function initCloud() {
+    if (!cloud.configured) return;
+    setSyncStatus('loading');
+    try {
+      cloud.api = await import('./cloud.js');
+      await cloud.api.init(window.FIREBASE_CONFIG, onAuthChange);
+    } catch (e) {
+      cloud.api = null;
+      syncError = navigator.onLine ? 'Não foi possível carregar o login. Recarregue a página.' : 'Sem conexão: o login fica disponível quando a internet voltar.';
+      setSyncStatus('offline');
+    }
+  }
+
+  function onAuthChange(user) {
+    if (cloud.unsub) { cloud.unsub(); cloud.unsub = null; }
+    cloud.user = user || null;
+    if (!user) { setSyncStatus('signedout'); if (current.view === 'settings') renderSettings(); else if (current.view === 'home') renderHome(); return; }
+    setSyncStatus('syncing');
+    cloud.unsub = cloud.api.watch(user.uid, onRemoteData, (e) => {
+      syncError = /permission/i.test(e.code || '') ? 'O Firebase recusou o acesso. Confira as regras do Firestore.' : (e.message || 'Erro ao sincronizar');
+      setSyncStatus('error');
+    });
+    pushNow();
+    if (current.view === 'settings') renderSettings(); else if (current.view === 'home') renderHome();
+  }
+
+  async function signIn() {
+    if (!cloud.api) { await initCloud(); if (!cloud.api) { toast(syncError || 'Login indisponível', { error: true }); return; } }
+    try {
+      await cloud.api.signIn();
+    } catch (e) {
+      if (/popup-closed|cancelled-popup/.test(e.code || '')) return;
+      const msg = /unauthorized-domain/.test(e.code || '') ? 'Este endereço não está autorizado no Firebase (Authentication › Settings › Authorized domains).'
+        : /network/.test(e.code || '') ? 'Sem conexão para entrar.' : (e.message || 'Não foi possível entrar');
+      toast(msg, { error: true });
+    }
+  }
+  async function signOut() {
+    if (cloud.api) await cloud.api.signOut();
+    toast('Você saiu. O progresso continua salvo neste aparelho e na sua conta');
+  }
+
+  const SYNC_LABEL = { off: 'Desligada', loading: 'Carregando…', signedout: 'Não conectado', pending: 'Alterações a enviar…', syncing: 'Sincronizando…', ok: 'Sincronizado', offline: 'Sem conexão', error: 'Erro' };
   function setSyncStatus(st) {
     syncStatus = st;
     const dot = $('#sync-dot');
-    dot.hidden = st === 'off';
+    dot.hidden = st === 'off' || st === 'signedout' || st === 'loading';
     dot.dataset.s = st;
-    $('#btn-settings').title = st === 'off' ? 'Ajustes' : `Ajustes · Sincronização: ${SYNC_LABEL[st]}`;
+    $('#btn-settings').title = dot.hidden ? 'Ajustes' : `Ajustes · Sincronização: ${SYNC_LABEL[st]}`;
     const line = $('#sync-status');
     if (line) line.innerHTML = syncStatusHtml();
   }
   function fmtTime(t) {
-    if (!t) return 'nunca';
+    if (!t) return 'ainda não';
     const d = new Date(t);
     const today = new Date().toDateString() === d.toDateString();
     return today ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   }
   function syncStatusHtml() {
-    const cls = syncStatus === 'error' || syncStatus === 'offline' ? 'bad' : syncStatus === 'ok' || syncStatus === 'idle' ? 'good' : '';
-    return `<span class="sync-pill ${cls}">${esc(SYNC_LABEL[syncStatus])}</span> Última sincronização: ${esc(fmtTime(sync.last))}${syncError ? `<br><span class="sync-err">${esc(syncError)}</span>` : ''}`;
+    const cls = syncStatus === 'error' || syncStatus === 'offline' ? 'bad' : syncStatus === 'ok' ? 'good' : '';
+    return `<span class="sync-pill ${cls}">${esc(SYNC_LABEL[syncStatus])}</span> Última sincronização: ${esc(fmtTime(lastSync))}${syncError ? `<br><span class="sync-err">${esc(syncError)}</span>` : ''}`;
   }
 
+  const GOOGLE_G = '<svg class="g-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
   function syncPanelHtml() {
-    if (sync.token) {
+    if (!cloud.configured) {
       return `<h3>Sincronização</h3>
-        <div class="opt"><div><strong>Conectado ao GitHub${sync.user ? ` como @${esc(sync.user)}` : ''}</strong>
+        <div class="opt"><div><strong>Login com Google ainda não configurado</strong>
+        <small>Falta ligar o app a um projeto do Firebase (arquivo js/firebase-config.js). Enquanto isso, o progresso fica salvo neste aparelho; use o Backup abaixo para levar a outro.</small></div></div>`;
+    }
+    if (cloud.user) {
+      const u = cloud.user;
+      return `<h3>Sincronização</h3>
+        <div class="opt account">
+          ${u.photoURL && /^https:\/\//.test(u.photoURL) ? `<img class="avatar" src="${esc(u.photoURL)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar ph">${esc((u.displayName || u.email || '?')[0].toUpperCase())}</span>`}
+          <div><strong>${esc(u.displayName || 'Conta Google')}</strong><small>${esc(u.email || '')}</small>
           <small id="sync-status">${syncStatusHtml()}</small></div></div>
-        <small class="sync-help">Nos outros aparelhos, abra Ajustes e conecte com um token da mesma conta. O app encontra o mesmo progresso sozinho.</small>
+        <small class="sync-help">Entre com esta mesma conta no celular e no computador. As marcações dos dois idiomas sincronizam sozinhas.</small>
         <div class="btn-row">
           <button class="btn primary" id="btn-sync-now">Sincronizar agora</button>
-          ${sync.gistId ? `<a class="btn" href="https://gist.github.com/${esc(sync.user)}/${esc(sync.gistId)}" target="_blank" rel="noopener">Ver no GitHub</a>` : ''}
-          <button class="btn danger" id="btn-sync-off">Desconectar este aparelho</button>
+          <button class="btn" id="btn-signout">Sair</button>
         </div>`;
     }
     return `<h3>Sincronização</h3>
-      <div class="opt"><div><strong>Usar no celular e no computador</strong>
-        <small>O progresso é guardado num Gist secreto da sua conta do GitHub, e cada aparelho conectado puxa e envia as marcações automaticamente.</small></div></div>
-      <ol class="sync-steps">
-        <li><a href="${TOKEN_URL}" target="_blank" rel="noopener">Crie um token no GitHub</a>. Deixe marcada só a permissão <b>gist</b>, escolha a validade e toque em <i>Generate token</i>.</li>
-        <li>Copie o token (começa com <code>ghp_</code>) e cole aqui:</li>
-      </ol>
-      <form class="sync-form" id="sync-form">
-        <input id="sync-token" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_…" aria-label="Token do GitHub">
-        <button class="btn primary" type="submit" id="btn-sync-connect">Conectar</button>
-      </form>
-      <small class="sync-help">Faça o mesmo em cada aparelho (pode gerar um token por aparelho). O token fica salvo só neste navegador e só dá acesso aos seus Gists.</small>
-      ${syncError ? `<small class="sync-err" style="display:block;padding-bottom:12px">${esc(syncError)}</small>` : ''}`;
+      <div class="opt"><div><strong>Use no celular e no computador</strong>
+        <small>Entre com sua conta do Google em cada aparelho. O progresso fica salvo na sua conta e aparece igual em todos.</small>
+        ${syncError ? `<small class="sync-err">${esc(syncError)}</small>` : ''}</div></div>
+      <div class="btn-row"><button class="btn google" id="btn-signin">${GOOGLE_G}Entrar com Google</button></div>`;
   }
 
   function bindSyncPanel() {
-    const form = $('#sync-form');
-    if (form) form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const token = $('#sync-token').value.trim();
-      if (!token) { $('#sync-token').focus(); return; }
-      const btn = $('#btn-sync-connect');
-      btn.disabled = true; btn.textContent = 'Conectando…';
-      sync = { token, gistId: '', user: '', last: 0 };
-      try {
-        const me = await gh('/user');
-        sync.user = me.login || '';
-        saveSync();
-        await syncNow();
-        if (syncStatus === 'error' || syncStatus === 'offline') throw new Error(syncError);
-        renderSettings();
-        toast(`Conectado como @${sync.user}. Progresso sincronizado`);
-      } catch (err) {
-        syncError = err instanceof TypeError ? 'Sem conexão com o GitHub. Tente de novo.' : err.message;
-        sync = { token: '', gistId: '', user: '', last: 0 };
-        saveSync(); setSyncStatus('off'); renderSettings();
-      }
-    });
+    const si = $('#btn-signin');
+    if (si) si.addEventListener('click', signIn);
     const now = $('#btn-sync-now');
-    if (now) now.addEventListener('click', () => syncNow({ quiet: false }));
-    const off = $('#btn-sync-off');
-    if (off) off.addEventListener('click', () => {
-      if (!off.classList.contains('armed')) {
-        off.classList.add('armed'); off.textContent = 'Toque de novo para desconectar';
-        setTimeout(() => { off.classList.remove('armed'); off.textContent = 'Desconectar este aparelho'; }, 4000);
-        return;
-      }
-      sync = { token: '', gistId: '', user: '', last: 0 };
-      syncError = '';
-      saveSync(); setSyncStatus('off'); renderSettings();
-      toast('Aparelho desconectado. O progresso continua salvo aqui e no GitHub');
-    });
+    if (now) now.addEventListener('click', () => pushNow({ quiet: false }));
+    const out = $('#btn-signout');
+    if (out) out.addEventListener('click', signOut);
   }
+  main.addEventListener('click', (e) => { if (e.target.closest('[data-signin]')) signIn(); });
 
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
-  window.addEventListener('online', () => syncNow());
-  window.addEventListener('pagehide', () => { if (syncStatus === 'pending') { clearTimeout(syncTimer); syncNow(); } });
-  setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && cloud.user && syncStatus !== 'ok') pushNow(); });
+  window.addEventListener('online', () => { if (!cloud.api) initCloud(); else if (cloud.user) pushNow(); });
+  window.addEventListener('pagehide', () => { if (syncStatus === 'pending') { clearTimeout(syncTimer); pushNow(); } });
 
   /* ---------------- Início ---------------- */
   applyTheme();
   syncLangBtn();
   route();
-  setSyncStatus(syncStatus);
-  syncNow();
+  setSyncStatus(cloud.configured ? 'loading' : 'off');
+  initCloud();
 
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

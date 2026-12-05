@@ -18,16 +18,29 @@ Funciona no computador e no celular, pode ser instalado na tela inicial e funcio
 - **Idioma (PT/EN)**: o botão no topo troca nomes, imagens e nomes das coleções entre português e inglês. Se não houver versão em português, mostra a inglesa. O progresso é o mesmo nos dois idiomas.
 - **Ajustes**: incluir variantes extras (carimbadas, Cosmos, jumbo), tema, coleções exibidas, backup.
 
-## Sincronizar celular e computador
+## Idiomas
 
-Em **Ajustes › Sincronização**, crie um token do GitHub só com a permissão `gist` e cole no app.
-O progresso fica num Gist secreto (`masterset-mega.json`) na sua conta. Faça o mesmo em cada aparelho:
-o app encontra o mesmo Gist pela conta e junta as marcações (vale a mudança mais recente de cada variante).
-Sincroniza ao abrir o app, ao voltar para ele, a cada minuto e logo depois de cada marcação. Offline, as
-marcações ficam guardadas e sobem quando a internet volta.
+Português e inglês são **coleções separadas**, cada uma com o próprio progresso. O botão PT/EN no topo
+troca a coleção, os nomes e as imagens das cartas.
 
-Sem sincronização, o progresso fica só no navegador do aparelho. **Ajustes › Backup** exporta/importa
-arquivo ou texto (a importação soma, não apaga).
+## Sincronizar celular e computador (login com Google)
+
+Em **Ajustes › Sincronização › Entrar com Google**. Entre com a mesma conta em cada aparelho: o progresso
+(dos dois idiomas) fica no Firestore, em `users/{uid}`, e sincroniza em tempo real. Ao juntar aparelhos vale
+a mudança mais recente de cada variante. Offline, as marcações ficam no aparelho e sobem quando a internet volta.
+
+Sem login, o progresso fica só no navegador do aparelho. **Ajustes › Backup** exporta/importa arquivo ou
+texto (a importação soma, não apaga).
+
+### Configurar o Firebase (uma vez)
+
+1. Em https://console.firebase.google.com crie um projeto (o Google Analytics pode ficar desligado).
+2. **Authentication › Começar › Google** → Ativar → escolha o e-mail de suporte → Salvar.
+3. **Authentication › Configurações › Domínios autorizados** → adicione `phmino.github.io`.
+4. **Firestore Database › Criar banco de dados** → local `southamerica-east1 (São Paulo)` → modo de produção.
+   Na aba **Regras**, cole o conteúdo de [`firestore.rules`](firestore.rules) e publique.
+5. **Configurações do projeto (engrenagem) › Seus apps › Web (`</>`)** → registre o app (sem Hosting)
+   e copie o objeto `firebaseConfig` para [`js/firebase-config.js`](js/firebase-config.js).
 
 ## Rodar localmente
 
