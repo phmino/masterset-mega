@@ -1,11 +1,11 @@
 // Service worker: app funciona offline e guarda as imagens das cartas já vistas.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL = `shell-${VERSION}`;
 const IMAGES = 'card-images-v1';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'data/cards.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('shell-') && k !== SHELL).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
@@ -27,7 +27,8 @@ self.addEventListener('fetch', (e) => {
   }
   // Arquivos do app: rede primeiro (pega atualizações), cache se estiver offline.
   if (url.origin === location.origin) {
-    e.respondWith(fetch(req).then((res) => {
+    // no-cache: sempre confere com o servidor (ETag), para não ficar preso numa versão antiga.
+    e.respondWith(fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' }).then((res) => {
       if (res.ok) caches.open(SHELL).then((c) => c.put(req, res.clone()));
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html'))));
