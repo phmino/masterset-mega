@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Master Set Mega</title>
+<meta name="description" content="Checklist de master set do bloco Mega Evolução do Pokémon TCG">
+<meta name="theme-color" content="#14152a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Master Set">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://assets.tcgdex.net" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topbar" id="topbar">
+  <div class="topbar-row">
+    <button class="icon-btn" id="btn-back" aria-label="Voltar" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <a class="brand" href="#/" id="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-text">Master Set <b>Mega</b></span>
+    </a>
+    <div class="title-block" id="title-block" hidden>
+      <span class="title-code" id="title-code"></span>
+      <h1 class="title" id="title"></h1>
+    </div>
+    <div class="topbar-actions">
+      <button class="icon-btn" id="btn-menu" aria-label="Ações da coleção" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
+      </button>
+      <button class="lang-btn" id="btn-lang" aria-label="Idioma das cartas">PT</button>
+      <a class="icon-btn" href="#/ajustes" id="btn-settings" aria-label="Ajustes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+      </a>
+    </div>
+  </div>
+  <div class="set-progress" id="set-progress" hidden></div>
+  <div class="toolbar" id="toolbar" hidden>
+    <div class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+      <input id="q" type="search" inputmode="search" autocomplete="off" spellcheck="false"
+             placeholder="Nº ou nome · Enter marca (ex: 45, 45r, 45pb)" aria-label="Buscar ou marcar carta pelo número">
+      <kbd class="kbd-hint">/</kbd>
+    </div>
+    <div class="filters" id="filters">
+      <div class="seg" id="seg-status" role="group" aria-label="Status">
+        <button data-status="all" aria-pressed="true">Todas</button>
+        <button data-status="missing">Faltam</button>
+        <button data-status="owned">Tenho</button>
+      </div>
+      <div class="cats" id="cats" role="group" aria-label="Tipo de carta"></div>
+      <div class="seg seg-view" role="group" aria-label="Visualização">
+        <button data-view="grid" aria-label="Grade"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg></button>
+        <button data-view="list" aria-label="Lista"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main id="main"></main>
+
+<div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+<section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></section>
+
+<div class="menu" id="menu" role="menu" hidden>
+  <button role="menuitem" data-act="copy-missing">Copiar lista de faltantes</button>
+  <button role="menuitem" data-act="mark-visible">Marcar tudo que está visível</button>
+  <button role="menuitem" data-act="unmark-visible">Desmarcar tudo que está visível</button>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden>
+  <span id="toast-text"></span>
+  <button id="toast-undo">Desfazer</button>
+</div>
+
+<script src="data/cards.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
