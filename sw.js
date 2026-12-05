@@ -1,6 +1,7 @@
 // Service worker: app funciona offline e guarda as imagens das cartas já vistas.
-const VERSION = 'v7';
-const SHELL = `shell-${VERSION}`;
+const VERSION = 'v8';
+const DATA_VERSION = 'init'; // trocado automaticamente por scripts/update-data.mjs
+const SHELL = `shell-${VERSION}-${DATA_VERSION}`;
 const IMAGES = 'card-images-v1';
 const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'data/cards.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'js/cloud.js', 'js/firebase-config.js'];
 

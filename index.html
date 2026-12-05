@@ -39,6 +39,9 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
       </button>
       <button class="lang-btn" id="btn-lang" aria-label="Idioma das cartas">PT</button>
+      <a class="icon-btn" href="#/estatisticas" id="btn-stats" aria-label="Estatísticas e conquistas" title="Estatísticas e conquistas">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-7"/></svg>
+      </a>
       <a class="icon-btn" href="#/ajustes" id="btn-settings" aria-label="Ajustes">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
         <span class="sync-dot" id="sync-dot" hidden></span>
@@ -58,6 +61,8 @@
         <button data-status="all" aria-pressed="true">Todas</button>
         <button data-status="missing">Faltam</button>
         <button data-status="owned">Tenho</button>
+        <button data-status="dupes">Repetidas</button>
+        <button data-status="wish" aria-label="Lista de desejos"><svg class="seg-star" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>Desejos</button>
       </div>
       <div class="cats" id="cats" role="group" aria-label="Tipo de carta"></div>
       <div class="seg seg-view" role="group" aria-label="Visualização">
@@ -74,6 +79,8 @@
 <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden></section>
 
 <div class="menu" id="menu" role="menu" hidden>
+  <button role="menuitem" data-act="binder">Planejador de fichário</button>
+  <button role="menuitem" data-act="stats">Chances de tirar o que falta</button>
   <button role="menuitem" data-act="copy-missing">Copiar lista de faltantes</button>
   <button role="menuitem" data-act="mark-visible">Marcar tudo que está visível</button>
   <button role="menuitem" data-act="unmark-visible">Desmarcar tudo que está visível</button>

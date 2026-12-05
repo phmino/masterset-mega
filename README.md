@@ -11,7 +11,15 @@ Funciona no computador e no celular, pode ser instalado na tela inicial e funcio
   - `PB` `EN` `DB` `FB` `LB` `QB` `TR`: reverses com padrão (Poké Ball, Energia, Dusk/Friend/Love/Quick Ball, Equipe Rocket)
   - `UR` Full Art · `IR` · `SIR` (SAR) · `MHR` Gold · `MAR`
 - **Entrada rápida**: digite o número e aperte Enter para marcar a próxima variante que falta.
-  Sufixos escolhem a variante: `45r`, `45pb`, `45f`, `45n`. No computador basta começar a digitar números, sem clicar na busca.
+  Sufixos escolhem a variante: `45r`, `45pb`, `45f`, `45n`. `45+` / `45r+` somam uma repetida.
+  `1-30` marca a primeira variante das cartas 1 a 30 (`1-30r` as reverses). No computador basta começar a digitar números.
+- **Quantidade e repetidas**: na carta aberta, − / + em cada variante. Filtro **Repetidas** mostra o que sobra para troca.
+- **Lista de desejos**: estrela na carta aberta; filtro **Desejos** na coleção.
+- **Detalhes**: lápis em cada variante — estado (NM/LP…), graduação, preço pago, onde conseguiu, data e observação.
+- **Planejador de fichário** (menu ⋮ da coleção): página e posição de cada carta em páginas de 4, 9, 12 ou 16 bolsos,
+  no modo master set (cada variante) ou uma de cada; a carta aberta também mostra onde ela fica.
+- **Estatísticas** (ícone de barras no topo): resumo, evolução por semana, progresso por tipo e coleção,
+  **chances de tirar o que falta** (estimativa por raridade, com taxas ajustáveis) e **conquistas**.
 - **Filtros**: Todas / Faltam / Tenho e por tipo (Normal, Foil, Reverse, Full Art, IR, SIR…). Grade ou lista compacta.
 - **Detalhe**: toque na imagem. Teclas 1–9 marcam, ← → navegam (no celular, deslize).
 - **Menu ⋮**: copiar lista de faltantes, marcar/desmarcar tudo que está visível.
@@ -56,8 +64,11 @@ Abra http://localhost:8080. (Abrir o `index.html` direto também funciona, mas s
 node scripts/update-data.mjs
 ```
 
-Baixa da [TCGdex](https://tcgdex.dev) todas as coleções da série `me` (em inglês e português) e regenera `data/cards.js`.
-Depois, aumente `VERSION` em `sw.js` para os aparelhos pegarem a versão nova.
+Baixa da [TCGdex](https://tcgdex.dev) todas as coleções da série `me` (em inglês e português) e regenera `data/cards.js`
+só se algo mudou, trocando também a versão dos dados no `sw.js` para os aparelhos baixarem a lista nova.
+
+**Automático:** a Action [`Atualizar coleções`](.github/workflows/update-data.yml) roda toda segunda-feira (e à mão
+na aba *Actions*), faz commit quando aparece coleção ou carta nova e publica o site.
 
 ## Estrutura
 

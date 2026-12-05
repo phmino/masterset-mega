@@ -179,7 +179,26 @@ for (const s of series.sets) {
 }
 sets.sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999') || a.id.localeCompare(b.id));
 
+// Só grava se as cartas mudaram (assim a rotina semanal não cria commits vazios).
+const outFile = path.join(root, 'data', 'cards.js');
+let previous = null;
+try {
+  const old = await readFile(outFile, 'utf8');
+  previous = JSON.parse(old.slice(old.indexOf('{'), old.lastIndexOf('}') + 1));
+} catch {}
+if (previous && JSON.stringify(previous.sets) === JSON.stringify(sets)) {
+  console.log('Sem mudanças nas coleções.');
+  process.exit(0);
+}
 const data = { series: series.name, generated: new Date().toISOString().slice(0, 10), assets: 'https://assets.tcgdex.net/', sets };
 await mkdir(path.join(root, 'data'), { recursive: true });
-await writeFile(path.join(root, 'data', 'cards.js'), '// Gerado por scripts/update-data.mjs — não edite à mão.\nwindow.MS_DATA = ' + JSON.stringify(data) + ';\n');
-console.log('OK → data/cards.js');
+await writeFile(outFile, '// Gerado por scripts/update-data.mjs — não edite à mão.\nwindow.MS_DATA = ' + JSON.stringify(data) + ';\n');
+
+// Muda a versão dos dados no service worker para os aparelhos baixarem a lista nova.
+const { createHash } = await import('node:crypto');
+const hash = createHash('sha1').update(JSON.stringify(sets)).digest('hex').slice(0, 10);
+const swFile = path.join(root, 'sw.js');
+const sw = await readFile(swFile, 'utf8');
+await writeFile(swFile, sw.replace(/const DATA_VERSION = '[^']*';/, `const DATA_VERSION = '${hash}';`));
+const added = previous ? sets.filter((x) => !previous.sets.some((p) => p.id === x.id)).map((x) => x.name) : [];
+console.log(`OK → data/cards.js (${sets.length} coleções${added.length ? `; novas: ${added.join(', ')}` : ''})`);

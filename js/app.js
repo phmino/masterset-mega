@@ -9,6 +9,8 @@
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const STAR_PATH = 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z';
+  const STAR_SM = `<svg class="star-sm" viewBox="0 0 24 24" aria-label="Na lista de desejos"><path d="${STAR_PATH}"/></svg>`;
 
   /* ---------------- Rótulos ---------------- */
   const RARITY_NAME = {
@@ -64,12 +66,15 @@
   }
 
   /* ---------------- Estado ---------------- */
-  const defaults = { extras: false, gray: true, view: 'grid', theme: 'auto', hidden: [], lang: 'pt' };
-  // owned: variantes que tenho. ts: quando cada variante foi marcada/desmarcada (usado para juntar aparelhos).
-  let state = { owned: {}, ts: {}, settings: { ...defaults } };
+  const defaults = { extras: false, gray: true, view: 'grid', theme: 'auto', hidden: [], lang: 'pt',
+    binder: { pocket: 9, mode: 'master' }, rates: null, ach: null };
+  // owned: quantidade que tenho de cada variante ("pt:me01/001/N" → 2).
+  // meta: lista de desejos ("…/001/#wish") e detalhes de cada variante ("…/001/N#det").
+  // ts: quando cada chave mudou (usado para juntar aparelhos: vale a mudança mais recente).
+  let state = { owned: {}, meta: {}, ts: {}, settings: { ...defaults } };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    if (saved && saved.owned) state = { owned: saved.owned, ts: saved.ts || {}, settings: { ...defaults, ...(saved.settings || {}) } };
+    if (saved && saved.owned) state = { owned: saved.owned, meta: saved.meta || {}, ts: saved.ts || {}, settings: { ...defaults, ...(saved.settings || {}) } };
   } catch { /* armazenamento indisponível */ }
 
   // Migração: cada idioma tem o próprio progresso. Marcações antigas (sem idioma) vão para o português.
@@ -93,7 +98,7 @@
   let saveTimer, marksDirty = false;
   function save() {
     clearTimeout(saveTimer);
-    if (marksDirty) { marksDirty = false; scheduleSync(); }
+    if (marksDirty) { marksDirty = false; scheduleSync(); scheduleAchievements(); }
     saveTimer = setTimeout(() => {
       try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
       catch { toast('Não foi possível salvar neste navegador', { error: true }); }
@@ -104,15 +109,25 @@
   const okey = (setId, n, v) => `${state.settings.lang === 'en' ? 'en' : 'pt'}:${setId}/${n}/${v}`;
   const langPrefix = () => (state.settings.lang === 'en' ? 'en:' : 'pt:');
   const LANG_NAME = { pt: 'português', en: 'inglês' };
-  function setOwnedKey(k, on) {
-    if (on) state.owned[k] = 1; else delete state.owned[k];
+  function setQtyKey(k, q) {
+    q = Math.max(0, Math.min(999, Math.floor(+q || 0)));
+    if (q > 0) state.owned[k] = q; else delete state.owned[k];
     state.ts[k] = Date.now();
     marksDirty = true;
   }
-  const has = (setId, n, v) => !!state.owned[okey(setId, n, v)];
-  function setOwned(setId, n, v, on) {
-    const k = okey(setId, n, v);
-    if (on) state.owned[k] = 1; else delete state.owned[k];
+  const setOwnedKey = (k, on) => setQtyKey(k, on ? (state.owned[k] || 1) : 0);
+  const qtyOf = (setId, n, v) => state.owned[okey(setId, n, v)] || 0;
+  const has = (setId, n, v) => qtyOf(setId, n, v) > 0;
+  const setQty = (setId, n, v, q) => setQtyKey(okey(setId, n, v), q);
+  const setOwned = (setId, n, v, on) => setOwnedKey(okey(setId, n, v), on);
+
+  // Lista de desejos (por carta) e detalhes (por variante).
+  const wishKey = (setId, n) => okey(setId, n, '#wish');
+  const detKey = (setId, n, v) => okey(setId, n, v + '#det');
+  const isWished = (setId, n) => !!state.meta[wishKey(setId, n)];
+  function setMeta(k, val) {
+    const empty = val == null || val === 0 || val === '' || (typeof val === 'object' && !Object.values(val).some((x) => x !== '' && x != null));
+    if (empty) delete state.meta[k]; else state.meta[k] = val;
     state.ts[k] = Date.now();
     marksDirty = true;
   }
@@ -219,13 +234,16 @@
     const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
     const [page, arg] = h.split('/');
     if (page === 'set' && setsById.has(arg)) openSet(setsById.get(arg));
+    else if (page === 'fichario' && setsById.has(arg)) renderBinder(setsById.get(arg));
+    else if (page === 'estatisticas') renderStats();
     else if (page === 'ajustes') renderSettings();
     else renderHome();
     window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);
 
-  function setChrome({ back = false, title = null, codeTxt = '', setMode = false }) {
+  function setChrome({ back = false, title = null, codeTxt = '', setMode = false, backTo = '#/' }) {
+    current.backTo = backTo;
     $('#btn-back').hidden = !back;
     $('#brand').hidden = !!title;
     $('#title-block').hidden = !title;
@@ -236,7 +254,7 @@
     $('#btn-menu').hidden = !setMode;
     document.title = title ? `${title} · Master Set Mega` : 'Master Set Mega';
   }
-  $('#btn-back').addEventListener('click', () => { location.hash = '#/'; });
+  $('#btn-back').addEventListener('click', () => { location.hash = current.backTo || '#/'; });
 
   /* ---------------- Início ---------------- */
   function renderHome() {
@@ -283,6 +301,7 @@
       ${mainSets.length ? `<div class="section-label">Coleções principais</div><div class="sets">${mainSets.map(card).join('')}</div>` : ''}
       ${otherSets.length ? `<div class="section-label">Promos e especiais</div><div class="sets">${otherSets.map(card).join('')}</div>` : ''}
       ${!visible.length ? `<div class="empty"><b>Nenhuma coleção visível</b>Ative coleções em <a href="#/ajustes">Ajustes</a>.</div>` : ''}
+      <p class="foot-links"><a class="btn" href="#/estatisticas">Estatísticas, chances e conquistas</a></p>
       <p class="foot">Dados: TCGdex, atualizados em ${esc(DATA.generated.split('-').reverse().join('/'))}. ${cloud.user ? 'Progresso sincronizado com sua conta do Google.' : 'Seu progresso fica salvo neste aparelho.'}</p>`;
   }
 
@@ -329,8 +348,9 @@
     const set = current.set;
     const q = current.q.trim().toLowerCase();
     if (q) {
-      const m = q.match(/^(\d+)\s*([a-z-]*)$/);
-      if (m) { if (parseInt(card.n, 10) !== parseInt(m[1], 10) && !card.n.toLowerCase().startsWith(q)) return false; }
+      const m = q.match(QUICK_RE);
+      if (m && m[2]) { const n = parseInt(card.n, 10), a = +m[1], b = +m[2]; if (!(n >= Math.min(a, b) && n <= Math.max(a, b))) return false; }
+      else if (m) { if (parseInt(card.n, 10) !== parseInt(m[1], 10) && !card.n.toLowerCase().startsWith(m[1])) return false; }
       else if (!card.name.toLowerCase().includes(q) && !(card.pn || '').toLowerCase().includes(q) && !(card.il || '').toLowerCase().includes(q) && !card.n.toLowerCase().includes(q)) return false;
     }
     let ks = slots(card);
@@ -338,15 +358,17 @@
     if (!ks.length) return false;
     if (current.status === 'missing') return ks.some((k) => !has(set.id, card.n, k));
     if (current.status === 'owned') return ks.some((k) => has(set.id, card.n, k));
+    if (current.status === 'dupes') return ks.some((k) => qtyOf(set.id, card.n, k) > 1);
+    if (current.status === 'wish') return isWished(set.id, card.n);
     return true;
   }
 
   function chipsHtml(set, card) {
     return slots(card).map((k) => {
       const vi = vinfo(card, k);
-      const on = has(set.id, card.n, k);
+      const qn = qtyOf(set.id, card.n, k);
       const dim = current.cat !== 'all' && vi.cat !== current.cat;
-      return `<button class="chip${k[0] === 'X' ? ' x' : ''}${dim ? ' dim' : ''}" data-v="${esc(k)}" aria-pressed="${on}" title="${esc(vi.l)}" aria-label="${esc(vi.l)}">${esc(vi.s)}</button>`;
+      return `<button class="chip${k[0] === 'X' ? ' x' : ''}${dim ? ' dim' : ''}" data-v="${esc(k)}" aria-pressed="${qn > 0}" title="${esc(vi.l)}${qn > 1 ? ` · ${qn} unidades` : ''}" aria-label="${esc(vi.l)}${qn > 1 ? `, ${qn} unidades` : ''}">${esc(vi.s)}${qn > 1 ? `<b class="q">${qn}</b>` : ''}</button>`;
     }).join('');
   }
 
@@ -363,7 +385,7 @@
     if (state.settings.view === 'list') {
       return `<div class="row ${st}" data-idx="${idx}">
         <button class="row-num" data-open>${esc(card.n)}</button>
-        <button class="row-name" data-open>${rar}<span>${esc(cname(card))}</span></button>
+        <button class="row-name" data-open>${rar}<span>${esc(cname(card))}</span>${isWished(set.id, card.n) ? STAR_SM : ''}</button>
         <div class="chips">${chipsHtml(set, card)}</div>
       </div>`;
     }
@@ -372,6 +394,7 @@
         ${src ? `<img src="${src}" alt="" loading="lazy" decoding="async" data-fallback="card"${altAttr(imgAlt(card))}>` : placeholder(set, card)}
         <span class="tile-num">${esc(card.n)}</span>
         ${st === 'full' ? `<span class="tile-check">${CHECK}</span>` : ''}
+        ${isWished(set.id, card.n) ? `<span class="tile-wish" title="Na lista de desejos">${STAR_SM}</span>` : ''}
       </button>
       <div class="tile-name">${rar}<span title="${esc(cname(card))}">${esc(cname(card))}</span></div>
       <div class="chips">${chipsHtml(set, card)}</div>
@@ -384,6 +407,8 @@
     set.cards.forEach((c, i) => { if (matches(c)) current.visible.push(i); });
     if (!current.visible.length) {
       const msg = current.status === 'missing' ? '<b>Nada faltando aqui</b>Todas as variantes deste filtro estão marcadas.'
+        : current.status === 'dupes' ? '<b>Nenhuma repetida</b>Aumente a quantidade de uma variante na carta aberta (botão +) ou digite <b>45+</b> na busca.'
+        : current.status === 'wish' ? '<b>Lista de desejos vazia</b>Abra uma carta e toque na estrela para adicioná-la.'
         : current.q ? `<b>Nenhuma carta encontrada</b>Nada corresponde a “${esc(current.q)}”.`
         : '<b>Nenhuma carta neste filtro</b>Troque o filtro acima.';
       main.innerHTML = `<div class="empty">${msg}</div>`;
@@ -421,22 +446,29 @@
   function toggle(idx, v, { silent = false, force } = {}) {
     const set = current.set;
     const card = set.cards[idx];
-    const was = has(set.id, card.n, v);
+    const wasQty = qtyOf(set.id, card.n, v);
+    const was = wasQty > 0;
     const on = force === undefined ? !was : force;
     if (on === was) return false;
     setOwned(set.id, card.n, v, on);
     save();
     afterChange([idx]);
+    if (silent && !on && wasQty > 1) {
+      toast(`✕ ${card.n} ${cname(card)} · ${vinfo(card, v).l} (tinha ${wasQty})`, {
+        undo: () => { setQty(set.id, card.n, v, wasQty); save(); afterChange([idx]); },
+      });
+    }
     if (!silent) {
       const vi = vinfo(card, v);
       toast(`${on ? '✓' : '✕'} ${card.n} ${cname(card)} · ${vi.l}`, {
-        undo: () => { setOwned(set.id, card.n, v, was); save(); afterChange([idx]); },
+        undo: () => { setQty(set.id, card.n, v, wasQty); save(); afterChange([idx]); },
       });
     }
     return true;
   }
 
   function afterChange(idxs) {
+    if (current.view === 'binder') refreshBinderSlots(idxs);
     for (const i of idxs) refreshTile(i);
     updateProgress();
     renderCats();
@@ -470,16 +502,24 @@
   });
 
   /* ---------------- Busca e entrada rápida ---------------- */
+  // Entrada rápida: "45", "45r", "45+", "45r+", "1-30", "1-30n", "1-30+".
+  const QUICK_RE = /^(\d+)(?:\s*-\s*(\d+))?\s*([a-z][a-z-]*)?\s*(\+)?$/;
   const SUFFIX = { n: 'N', f: 'H', h: 'H', r: 'R', rh: 'R', pb: 'R-pokeball', mb: 'R-masterball', en: 'R-energy', e: 'R-energy',
     db: 'R-duskball', fb: 'R-friendball', lb: 'R-loveball', qb: 'R-quickball', tr: 'R-team-rocket' };
   const q = $('#q');
-  const fitPlaceholder = () => { q.placeholder = innerWidth < 560 ? 'Nº ou nome · Enter marca' : 'Nº ou nome · Enter marca (ex: 45, 45r, 45pb)'; };
+  const fitPlaceholder = () => { q.placeholder = innerWidth < 560 ? 'Nº ou nome · Enter marca' : 'Nº ou nome · Enter marca (45, 45r, 45+, 1-30)'; };
   fitPlaceholder(); addEventListener('resize', fitPlaceholder);
   let qTimer;
   q.addEventListener('input', () => {
     clearTimeout(qTimer);
     qTimer = setTimeout(() => { current.q = q.value; renderSet(); }, 90);
   });
+  // Variante pedida por sufixo (45r, 45pb…) ou null se o sufixo não existe nessa carta.
+  function variantFor(card, suffix) {
+    const ks = slots(card);
+    const v = SUFFIX[suffix] || ks.find((k) => vinfo(card, k).s.toLowerCase() === suffix);
+    return v && card.v.includes(v) ? v : null;
+  }
   q.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { q.value = ''; current.q = ''; renderSet(); q.blur(); return; }
     if (e.key !== 'Enter') return;
@@ -488,24 +528,33 @@
     current.q = q.value;
     const set = current.set;
     const val = q.value.trim().toLowerCase();
-    const m = val.match(/^(\d+)\s*([a-z-]*)$/);
+    const m = val.match(QUICK_RE);
+    if (m && m[2]) { markRange(set, +m[1], +m[2], m[3], !!m[4]); return; }
     if (m) {
       const idx = set.cards.findIndex((c) => parseInt(c.n, 10) === parseInt(m[1], 10));
       if (idx < 0) { toast(`Não existe a carta ${m[1]} em ${sname(set)}`, { error: true }); return; }
       const card = set.cards[idx];
       const ks = slots(card);
       let v;
-      if (m[2]) {
-        v = SUFFIX[m[2]] || ks.find((k) => vinfo(card, k).s.toLowerCase() === m[2]);
-        if (!v || !card.v.includes(v)) {
-          toast(`${card.n} ${cname(card)} não tem “${m[2]}”. Opções: ${ks.map((k) => vinfo(card, k).s).join(', ')}`, { error: true });
-          return;
-        }
-      } else {
-        v = ks.find((k) => !has(set.id, card.n, k));
-        if (!v) { toast(`${card.n} ${cname(card)}: todas as variantes já marcadas`); q.select(); return; }
+      if (m[3]) {
+        v = variantFor(card, m[3]);
+        if (!v) { toast(`${card.n} ${cname(card)} não tem “${m[3]}”. Opções: ${ks.map((k) => vinfo(card, k).s).join(', ')}`, { error: true }); return; }
       }
-      toggle(idx, v, { force: m[2] ? undefined : true });
+      if (m[4]) {
+        // "45+" ou "45r+": soma uma unidade (repetida).
+        v = v || ks.find((k) => has(set.id, card.n, k)) || ks[0];
+        const before = qtyOf(set.id, card.n, v);
+        setQty(set.id, card.n, v, before + 1); save(); afterChange([idx]);
+        toast(`+1 ${card.n} ${cname(card)} · ${vinfo(card, v).l} (agora ${before + 1})`, {
+          undo: () => { setQty(set.id, card.n, v, before); save(); afterChange([idx]); },
+        });
+      } else {
+        if (!v) {
+          v = ks.find((k) => !has(set.id, card.n, k));
+          if (!v) { toast(`${card.n} ${cname(card)}: todas as variantes já marcadas. Use ${card.n}+ para somar uma repetida`); q.select(); return; }
+        }
+        toggle(idx, v, { force: m[3] ? undefined : true });
+      }
       q.value = ''; current.q = ''; renderSet();
       return;
     }
@@ -513,10 +562,33 @@
     if (current.visible.length === 1) openSheet(current.visible[0]);
   });
 
+  // "1-30" marca a primeira variante de cada carta do intervalo; "1-30r" a reverse; "1-30+" soma uma unidade.
+  function markRange(set, a, b, suffix, plus) {
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    const changed = [];
+    for (const [i, c] of set.cards.entries()) {
+      const n = parseInt(c.n, 10);
+      if (!(n >= lo && n <= hi)) continue;
+      const v = suffix ? variantFor(c, suffix) : slots(c)[0];
+      if (!v) continue;
+      const before = qtyOf(set.id, c.n, v);
+      if (!plus && before > 0) continue;
+      setQty(set.id, c.n, v, plus ? before + 1 : 1);
+      changed.push([i, c.n, v, before]);
+    }
+    save();
+    q.value = ''; current.q = '';
+    renderSet(); updateProgress(); renderCats();
+    if (!changed.length) { toast(`Nada a marcar entre ${lo} e ${hi}${suffix ? ` com “${suffix}”` : ''}`); return; }
+    toast(`${changed.length} cartas ${plus ? 'somadas' : 'marcadas'} (${lo}–${hi}${suffix ? ` · ${suffix}` : ''})`, {
+      undo: () => { for (const [, n, v, before] of changed) setQty(set.id, n, v, before); save(); renderSet(); updateProgress(); renderCats(); },
+    });
+  }
+
   /* ---------------- Folha de detalhe ---------------- */
   let sheetIdx = null;
   function openSheet(idx) {
-    sheetIdx = idx;
+    sheetIdx = idx; openDet = null;
     renderSheet();
     $('#sheet').hidden = false;
     $('#sheet-backdrop').hidden = false;
@@ -528,6 +600,21 @@
     $('#sheet').hidden = true; $('#sheet-backdrop').hidden = true;
     document.body.style.overflow = ''; sheetIdx = null;
   }
+  const COND = [['', '—'], ['NM', 'NM · Near Mint'], ['LP', 'LP · Lightly Played'], ['MP', 'MP · Moderately Played'], ['HP', 'HP · Heavily Played'], ['DMG', 'DMG · Danificada']];
+  let openDet = null; // variante com o formulário de detalhes aberto
+  function detFormHtml(set, card, k) {
+    const d = state.meta[detKey(set.id, card.n, k)] || {};
+    const val = (f) => esc(d[f] ?? '');
+    return `<div class="det-form" data-detform="${esc(k)}">
+      <label>Estado<select data-f="cond">${COND.map(([v, l]) => `<option value="${v}"${(d.cond || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Graduação<input data-f="grade" value="${val('grade')}" placeholder="Ex.: PSA 10, CGC 9.5" autocomplete="off"></label>
+      <label>Preço pago (R$)<input data-f="paid" value="${val('paid')}" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+      <label>Onde consegui<input data-f="where" value="${val('where')}" placeholder="Booster, loja, troca…" autocomplete="off"></label>
+      <label>Data<input data-f="date" type="date" value="${val('date')}"></label>
+      <label class="wide">Observação<textarea data-f="note" rows="2" placeholder="Ex.: centralização ruim, veio no ETB">${val('note')}</textarea></label>
+    </div>`;
+  }
+
   function renderSheet() {
     const set = current.set;
     const card = set.cards[sheetIdx];
@@ -535,6 +622,8 @@
     const all = card.v.filter((k) => state.settings.extras || k[0] !== 'X');
     const hiddenExtras = card.v.length - all.length;
     const big = imgUrl(card, 'high');
+    const wished = isWished(set.id, card.n);
+    const bp = binderPos(set, sheetIdx);
     $('#sheet').tabIndex = -1;
     $('#sheet').innerHTML = `
       <div class="sheet-grid">
@@ -550,17 +639,34 @@
                 ${card.il ? `<span>· Ilus. ${esc(card.il)}</span>` : ''}
               </div>
             </div>
-            <button class="icon-btn" data-close aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+            <div class="sheet-actions">
+              <button class="icon-btn wish-btn" data-wish aria-pressed="${wished}" aria-label="${wished ? 'Tirar da lista de desejos' : 'Pôr na lista de desejos'}" title="${wished ? 'Na lista de desejos' : 'Pôr na lista de desejos'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STAR_PATH}"/></svg></button>
+              <button class="icon-btn" data-close aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+            </div>
           </div>
+          ${bp ? `<a class="sheet-binder" href="#/fichario/${encodeURIComponent(set.id)}">No fichário: <b>página ${bp.page}</b>, posição ${bp.pos} <small>(folha ${bp.sheet}, ${bp.side})</small></a>` : ''}
           <div class="vlist">
             ${all.map((k, i) => {
               const vi = vinfo(card, k);
-              const on = has(set.id, card.n, k);
-              return `<button class="vbtn" data-v="${esc(k)}" aria-pressed="${on}">
-                <span class="box">${CHECK}</span>
-                <span><strong>${esc(vi.l)}</strong><small>${esc(vi.d)}</small></span>
-                ${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}
-              </button>`;
+              const qn = qtyOf(set.id, card.n, k);
+              const ch = qn ? '' : chanceText(set, card, k);
+              const hasDet = !!state.meta[detKey(set.id, card.n, k)];
+              return `<div class="vrow${qn ? ' on' : ''}">
+                <button class="vbtn" data-v="${esc(k)}" aria-pressed="${qn > 0}">
+                  <span class="box">${CHECK}</span>
+                  <span><strong>${esc(vi.l)}</strong><small>${esc(vi.d)}${ch ? ` · ${esc(ch)}` : ''}</small></span>
+                  ${i < 9 ? `<kbd>${i + 1}</kbd>` : ''}
+                </button>
+                <div class="vctl">
+                  ${qn ? `<div class="stepper" role="group" aria-label="Quantidade de ${esc(vi.l)}">
+                    <button data-dec="${esc(k)}" aria-label="Uma a menos">−</button><span class="qn" aria-live="polite">${qn}</span><button data-inc="${esc(k)}" aria-label="Uma a mais">+</button>
+                  </div>` : ''}
+                  <button class="det-btn${hasDet ? ' has' : ''}" data-det="${esc(k)}" aria-expanded="${openDet === k}" aria-label="Detalhes de ${esc(vi.l)}" title="Estado, graduação, preço pago…">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>
+                  </button>
+                </div>
+                ${openDet === k ? detFormHtml(set, card, k) : ''}
+              </div>`;
             }).join('')}
           </div>
           ${hiddenExtras ? `<small style="color:var(--muted)">+${hiddenExtras} variante(s) extra (carimbos, Cosmos, jumbo). Ative em Ajustes para contar.</small>` : ''}
@@ -574,14 +680,45 @@
   function sheetNav(d) {
     const pos = current.visible.indexOf(sheetIdx);
     const next = current.visible[pos + d];
-    if (next != null) { sheetIdx = next; renderSheet(); }
+    if (next != null) { sheetIdx = next; openDet = null; renderSheet(); }
   }
   $('#sheet').addEventListener('click', (e) => {
     if (e.target.closest('[data-close]')) return closeSheet();
     const nav = e.target.closest('[data-nav]');
     if (nav) return sheetNav(+nav.dataset.nav);
+    const set = current.set, card = set.cards[sheetIdx];
+    const wb = e.target.closest('[data-wish]');
+    if (wb) {
+      const w = isWished(set.id, card.n);
+      setMeta(wishKey(set.id, card.n), w ? null : 1); save();
+      afterChange([sheetIdx]);
+      toast(w ? 'Tirada da lista de desejos' : '★ Na lista de desejos');
+      return;
+    }
+    const inc = e.target.closest('[data-inc], [data-dec]');
+    if (inc) {
+      const k = inc.dataset.inc || inc.dataset.dec;
+      const now = qtyOf(set.id, card.n, k);
+      setQty(set.id, card.n, k, now + (inc.dataset.inc ? 1 : -1)); save();
+      afterChange([sheetIdx]);
+      return;
+    }
+    const db = e.target.closest('[data-det]');
+    if (db) { openDet = openDet === db.dataset.det ? null : db.dataset.det; renderSheet(); const f = $('#sheet [data-detform] select'); if (f) f.focus(); return; }
     const vb = e.target.closest('.vbtn');
     if (vb) toggle(sheetIdx, vb.dataset.v, { silent: true });
+  });
+  // Detalhes: salva enquanto digita, sem redesenhar a folha.
+  $('#sheet').addEventListener('input', (e) => {
+    const form = e.target.closest('[data-detform]');
+    if (!form || sheetIdx == null) return;
+    const set = current.set, card = set.cards[sheetIdx];
+    const obj = {};
+    for (const el of form.querySelectorAll('[data-f]')) obj[el.dataset.f] = el.value.trim();
+    setMeta(detKey(set.id, card.n, form.dataset.detform), obj);
+    save();
+    const btn = $(`#sheet [data-det="${CSS.escape(form.dataset.detform)}"]`);
+    if (btn) btn.classList.toggle('has', !!state.meta[detKey(set.id, card.n, form.dataset.detform)]);
   });
   $('#sheet-backdrop').addEventListener('click', closeSheet);
 
@@ -627,6 +764,8 @@
     closeMenu();
     const set = current.set;
     const act = b.dataset.act;
+    if (act === 'binder') { location.hash = `#/fichario/${encodeURIComponent(set.id)}`; return; }
+    if (act === 'stats') { current.statsSet = set.id; location.hash = '#/estatisticas'; return; }
     if (act === 'copy-missing') {
       const lines = [];
       for (const c of set.cards) {
@@ -664,6 +803,367 @@
     $('#txt-out').select();
   }
 
+
+  /* ---------------- Planejador de fichário ---------------- */
+  // Bolsos por página → [colunas, linhas].
+  const POCKETS = { 4: [2, 2], 9: [3, 3], 12: [4, 3], 16: [4, 4] };
+  const binderCfg = () => ({ pocket: 9, mode: 'master', ...(state.settings.binder || {}) });
+  // Ordem das cartas no fichário: pelo número; no modo master, cada variante ocupa um bolso.
+  function binderSlots(set) {
+    const { mode } = binderCfg();
+    const out = [];
+    set.cards.forEach((c, i) => {
+      const ks = slots(c);
+      if (!ks.length) return;
+      if (mode === 'basic') out.push({ idx: i, v: ks[0] });
+      else for (const v of ks) out.push({ idx: i, v });
+    });
+    return out;
+  }
+  function binderPos(set, idx) {
+    const list = binderSlots(set);
+    const i = list.findIndex((x) => x.idx === idx);
+    if (i < 0) return null;
+    const per = +binderCfg().pocket || 9;
+    const page = Math.floor(i / per) + 1;
+    return { page, pos: (i % per) + 1, sheet: Math.ceil(page / 2), side: page % 2 ? 'frente' : 'verso' };
+  }
+  const slotOwned = (set, x) => {
+    const c = set.cards[x.idx];
+    return binderCfg().mode === 'basic' ? slots(c).some((k) => has(set.id, c.n, k)) : has(set.id, c.n, x.v);
+  };
+
+  function renderBinder(set) {
+    current.view = 'binder'; current.set = set;
+    current.visible = set.cards.map((_, i) => i);
+    setChrome({ back: true, title: `Fichário · ${sname(set)}`, codeTxt: `${code(set)} · planejador`, backTo: `#/set/${encodeURIComponent(set.id)}` });
+    const cfg = binderCfg();
+    const [cols] = POCKETS[cfg.pocket] || POCKETS[9];
+    const list = binderSlots(set);
+    const per = +cfg.pocket;
+    const pages = Math.max(1, Math.ceil(list.length / per));
+    const have = list.filter((x) => slotOwned(set, x)).length;
+    const pageHtml = (p) => {
+      const items = list.slice((p - 1) * per, p * per);
+      while (items.length < per) items.push(null);
+      return `<section class="bpage" aria-label="Página ${p}">
+        <h3>Página ${p} <small>folha ${Math.ceil(p / 2)} · ${p % 2 ? 'frente' : 'verso'}</small></h3>
+        <div class="bgrid" style="--cols:${cols}">${items.map((x, i) => {
+          if (!x) return '<div class="bslot empty" aria-hidden="true"></div>';
+          const c = set.cards[x.idx];
+          const vi = vinfo(c, x.v);
+          const own = slotOwned(set, x);
+          const src = imgUrl(c);
+          return `<button class="bslot${own ? ' own' : ''}" data-idx="${x.idx}" data-v="${esc(x.v)}" title="${esc(`${c.n} ${cname(c)} · ${cfg.mode === 'basic' ? 'qualquer variante' : vi.l}`)}">
+            ${src ? `<img src="${src}" alt="" loading="lazy" decoding="async"${altAttr(imgAlt(c))}>` : ''}
+            <span class="blabel">${esc(c.n)}${cfg.mode === 'basic' ? '' : ` ${esc(vi.s)}`}</span>
+            <span class="bpos">${i + 1}</span>
+          </button>`;
+        }).join('')}</div>
+      </section>`;
+    };
+    // Página 1 fica sozinha à direita; depois verso + frente lado a lado, como no fichário aberto.
+    const spreads = [[1]];
+    for (let p = 2; p <= pages; p += 2) spreads.push(p + 1 <= pages ? [p, p + 1] : [p]);
+    main.innerHTML = `<div class="binder">
+      <div class="binder-ctl">
+        <label class="ctl">Bolsos por página
+          <select id="b-pocket">${Object.keys(POCKETS).map((n) => `<option value="${n}"${+n === +cfg.pocket ? ' selected' : ''}>${n} bolsos (${POCKETS[n][0]}×${POCKETS[n][1]})</option>`).join('')}</select>
+        </label>
+        <div class="seg" role="group" aria-label="O que guardar">
+          <button data-bmode="master" aria-pressed="${cfg.mode === 'master'}">Master set (cada variante)</button>
+          <button data-bmode="basic" aria-pressed="${cfg.mode === 'basic'}">Uma de cada carta</button>
+        </div>
+      </div>
+      <p class="binder-sum"><b>${list.length}</b> bolsos em <b>${pages}</b> páginas (${Math.ceil(pages / 2)} folhas, frente e verso) · <b>${have}</b> preenchidos, <b>${list.length - have}</b> para guardar lugar.</p>
+      <div class="spreads">${spreads.map((sp) => `<div class="spread${sp.length === 1 && sp[0] === 1 ? ' first' : ''}">${sp.map(pageHtml).join('')}</div>`).join('')}</div>
+    </div>`;
+    $('#b-pocket').addEventListener('change', (e) => { state.settings.binder = { ...cfg, pocket: +e.target.value }; save(); renderBinder(set); });
+    for (const b of main.querySelectorAll('[data-bmode]')) b.addEventListener('click', () => { state.settings.binder = { ...cfg, mode: b.dataset.bmode }; save(); renderBinder(set); });
+  }
+  main.addEventListener('click', (e) => {
+    if (current.view !== 'binder') return;
+    const b = e.target.closest('.bslot[data-idx]');
+    if (b) openSheet(+b.dataset.idx);
+  });
+  function refreshBinderSlots(idxs) {
+    const set = current.set;
+    for (const i of idxs) for (const el of main.querySelectorAll(`.bslot[data-idx="${i}"]`)) {
+      el.classList.toggle('own', slotOwned(set, { idx: i, v: el.dataset.v }));
+    }
+  }
+
+  /* ---------------- Chances de abertura (estimativas) ---------------- */
+  // Quantas cartas de cada tipo saem por booster, em média. Valores aproximados da comunidade para
+  // os boosters do bloco Mega; podem ser ajustados nas Estatísticas.
+  const RATE_DEFAULT = { C: 4, U: 3, R: 0.75, RR: 0.2, IR: 0.11, UR: 0.067, SIR: 0.017, MHR: 0.007, MAR: 0.03, rev: 1.5, pat: 1 };
+  const RATE_LABEL = { C: 'Comum', U: 'Incomum', R: 'Rara', RR: 'Rara Dupla (ex)', IR: 'Ilustração Rara', UR: 'Full Art (UR)', SIR: 'SIR / SAR', MHR: 'Gold (MHR)', MAR: 'Mega Ataque Rara', rev: 'Reverse Foil', pat: 'Reverse com padrão' };
+  const rates = () => ({ ...RATE_DEFAULT, ...(state.settings.rates || {}) });
+  const inBoosters = (set) => /^me\d/.test(set.id);
+  function bucketOf(card, v) {
+    if (v[0] === 'X') return null;
+    if (v === 'R') return 'rev';
+    if (v.startsWith('R-')) return 'pat';
+    return card.r in RATE_DEFAULT ? card.r : null;
+  }
+  function buckets(set) {
+    const out = new Map();
+    for (const c of set.cards) for (const v of c.v) {
+      const b = bucketOf(c, v);
+      if (!b) continue;
+      const st = out.get(b) || { n: 0, missing: 0 };
+      st.n++;
+      if (!has(set.id, c.n, v)) st.missing++;
+      out.set(b, st);
+    }
+    return out;
+  }
+  const perPackSpecific = (rate, n) => (rate >= 1 ? 1 - Math.pow(1 - 1 / n, rate) : rate / n);
+  const chanceNew = (rate, n, m) => (!m ? 0 : rate >= 1 ? 1 - Math.pow(1 - m / n, rate) : (rate * m) / n);
+  function packsToComplete(rate, n, m) {
+    if (!m) return 0;
+    let h = 0;
+    for (let i = 1; i <= m; i++) h += 1 / i;
+    return (n * h) / rate; // colecionador de figurinhas: n·H(m) puxadas desse tipo
+  }
+  const fmtInt = (n) => Math.round(n).toLocaleString('pt-BR');
+  let bucketCache = { key: '', map: null };
+  function chanceText(set, card, v) {
+    if (!inBoosters(set)) return '';
+    const b = bucketOf(card, v);
+    if (!b) return 'não vem em booster';
+    const key = set.id + JSON.stringify(state.settings.rates || {});
+    if (bucketCache.key !== key) bucketCache = { key, map: buckets(set) };
+    const st = bucketCache.map.get(b);
+    const r = rates()[b];
+    if (!st || !r) return '';
+    return `~1 em ${fmtInt(1 / perPackSpecific(r, st.n))} boosters`;
+  }
+
+  /* ---------------- Conquistas ---------------- */
+  function achievementsData() {
+    const lp = langPrefix();
+    let variants = 0, dupes = 0, patterns = 0;
+    for (const [k, qn] of Object.entries(state.owned)) {
+      if (!k.startsWith(lp)) continue;
+      variants++; dupes += Math.max(0, qn - 1);
+      if (/\/R-[^/#]+$/.test(k)) patterns++;
+    }
+    const first = { IR: false, UR: false, SIR: false, MHR: false };
+    let bestIR = [0, 1], bestSIR = [0, 1], bestBasic = [0, 1], bestMaster = [0, 1];
+    const better = (a, b) => (a[0] / a[1] > b[0] / b[1] ? a : b);
+    for (const set of DATA.sets) {
+      let irH = 0, irT = 0, sirH = 0, sirT = 0, cardsH = 0, slotsH = 0, slotsT = 0;
+      for (const c of set.cards) {
+        const ks = slots(c);
+        let any = false;
+        for (const k of ks) { slotsT++; if (has(set.id, c.n, k)) { slotsH++; any = true; } }
+        if (any) { cardsH++; if (c.r in first) first[c.r] = true; }
+        if (c.r === 'IR') { irT++; if (any) irH++; }
+        if (c.r === 'SIR') { sirT++; if (any) sirH++; }
+      }
+      if (!inBoosters(set)) continue;
+      if (irT) bestIR = better([irH, irT], bestIR);
+      if (sirT) bestSIR = better([sirH, sirT], bestSIR);
+      bestBasic = better([cardsH, set.cards.length], bestBasic);
+      bestMaster = better([slotsH, slotsT], bestMaster);
+    }
+    const other = lp === 'pt:' ? 'en:' : 'pt:';
+    const bilingual = variants > 0 && Object.keys(state.owned).some((k) => k.startsWith(other));
+    const details = Object.keys(state.meta).filter((k) => k.startsWith(lp) && k.endsWith('#det')).length;
+    const wishes = Object.keys(state.meta).filter((k) => k.startsWith(lp) && k.endsWith('#wish')).length;
+    const n = (have, goal) => [Math.min(have, goal), goal];
+    return [
+      ['first', 'Primeira carta', 'Marque sua primeira variante.', n(variants, 1)],
+      ['v100', 'Cem na pasta', '100 variantes marcadas.', n(variants, 100)],
+      ['v500', 'Meio milhar', '500 variantes marcadas.', n(variants, 500)],
+      ['v1000', 'Mil variantes', '1.000 variantes marcadas.', n(variants, 1000)],
+      ['ir', 'Arte de ilustração', 'Sua primeira Ilustração Rara.', [first.IR ? 1 : 0, 1]],
+      ['fa', 'Full Art', 'Sua primeira Ultra Rara (Full Art).', [first.UR ? 1 : 0, 1]],
+      ['sir', 'Especial', 'Sua primeira SIR / SAR.', [first.SIR ? 1 : 0, 1]],
+      ['gold', 'Ouro', 'Sua primeira Mega Hiper Rara (Gold).', [first.MHR ? 1 : 0, 1]],
+      ['allir', 'Galeria completa', 'Todas as IR de uma coleção.', bestIR],
+      ['allsir', 'Galeria especial', 'Todas as SIR de uma coleção.', bestSIR],
+      ['basic', 'Set básico', 'Uma de cada carta de uma coleção principal.', bestBasic],
+      ['master', 'Master set', 'Todas as variantes de uma coleção principal.', bestMaster],
+      ['patterns', 'Caçador de padrões', '50 reverses com padrão (Poké Ball, Energia…).', n(patterns, 50)],
+      ['dupes', 'Pronto para trocar', '50 cartas repetidas.', n(dupes, 50)],
+      ['wish', 'Lista de desejos', '10 cartas na lista de desejos.', n(wishes, 10)],
+      ['details', 'Arquivista', 'Detalhes preenchidos em 10 cartas.', n(details, 10)],
+      ['bilingual', 'Bilíngue', 'Cartas nas coleções em português e em inglês.', [bilingual ? 1 : 0, 1]],
+    ].map(([id, title, desc, [have, goal]]) => ({ id, title, desc, have, goal, done: have >= goal && goal > 0 }));
+  }
+  let achTimer;
+  function scheduleAchievements() { clearTimeout(achTimer); achTimer = setTimeout(checkAchievements, 700); }
+  function checkAchievements() {
+    const lp = langPrefix();
+    const done = achievementsData().filter((a) => a.done);
+    const seen = new Set(state.settings.ach || []);
+    const firstRun = state.settings.ach == null;
+    const fresh = done.filter((a) => !seen.has(lp + a.id));
+    if (!fresh.length && !firstRun) return;
+    for (const a of done) seen.add(lp + a.id);
+    state.settings.ach = [...seen];
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {}
+    if (!firstRun && fresh.length) toast(`Conquista: ${fresh.map((a) => a.title).join(', ')}`);
+  }
+
+  /* ---------------- Estatísticas ---------------- */
+  function renderStats() {
+    current.view = 'stats'; current.set = null;
+    setChrome({ back: true, title: 'Estatísticas' });
+    const lp = langPrefix();
+    const hidden = new Set(state.settings.hidden);
+    const visible = DATA.sets.filter((s) => !hidden.has(s.id));
+    let have = 0, total = 0, cardsHave = 0, cards = 0;
+    const perSet = visible.map((s) => { const st = setStats(s); have += st.have; total += st.total; cardsHave += st.cardsHave; cards += st.cards; return [s, st]; });
+    let physical = 0, dupes = 0;
+    for (const [k, qn] of Object.entries(state.owned)) if (k.startsWith(lp)) { physical += qn; dupes += Math.max(0, qn - 1); }
+    let paid = 0, paidN = 0;
+    for (const [k, d] of Object.entries(state.meta)) {
+      if (!k.startsWith(lp) || !k.endsWith('#det') || !d || !d.paid) continue;
+      const v = parseFloat(String(d.paid).replace(/\./g, '').replace(',', '.'));
+      if (!isNaN(v)) { paid += v; paidN++; }
+    }
+    const wishes = Object.keys(state.meta).filter((k) => k.startsWith(lp) && k.endsWith('#wish')).length;
+    // Por tipo, somando as coleções visíveis.
+    const byCat = new Map();
+    for (const s of visible) for (const [cat, st] of catsInSet(s)) {
+      const a = byCat.get(cat) || { have: 0, total: 0 };
+      a.have += st.have; a.total += st.total; byCat.set(cat, a);
+    }
+    const barRow = (label, h, t, extra = '') => `<div class="srow"><span class="slabel">${label}</span>
+      <div class="bar${t && h === t ? ' done' : ''}"><i style="width:${t ? ((h / t) * 100).toFixed(2) : 0}%"></i></div>
+      <span class="snum"><b>${h}</b>/${t}${extra}</span></div>`;
+
+    // Evolução: variantes marcadas por semana (últimas 12 semanas), pela data da última mudança.
+    const WEEKS = 12, WEEK = 7 * 864e5;
+    const now = new Date(); now.setHours(23, 59, 59, 999);
+    const weeks = Array.from({ length: WEEKS }, () => 0);
+    for (const k of Object.keys(state.owned)) {
+      if (!k.startsWith(lp)) continue;
+      const t = state.ts[k];
+      if (!t) continue;
+      const w = Math.floor((now - t) / WEEK);
+      if (w >= 0 && w < WEEKS) weeks[WEEKS - 1 - w]++;
+    }
+    const chart = weekChart(weeks, now, WEEK);
+
+    // Chances: coleção escolhida.
+    const boosterSets = visible.filter(inBoosters);
+    if (!boosterSets.some((s) => s.id === current.statsSet)) current.statsSet = (boosterSets.find((s) => setStats(s).pct < 1) || boosterSets[0] || {}).id;
+    const cs = setsById.get(current.statsSet);
+    const r = rates();
+    let chanceHtml = '<p class="muted">Nenhuma coleção de booster visível.</p>';
+    if (cs) {
+      const bk = buckets(cs);
+      const rows = [...bk.entries()].sort((a, b) => r[b[0]] - r[a[0]]);
+      let worst = null;
+      const body = rows.map(([b, st]) => {
+        const packs = packsToComplete(r[b], st.n, st.missing);
+        if (st.missing && (!worst || packs > worst[1])) worst = [b, packs];
+        return `<tr><th scope="row">${esc(RATE_LABEL[b])}</th><td>${st.n - st.missing}/${st.n}</td>
+          <td>${st.missing ? pctTxt(chanceNew(r[b], st.n, st.missing)) : '—'}</td>
+          <td>${st.missing ? '~' + fmtInt(packs) : '<span class="ok">completo</span>'}</td></tr>`;
+      }).join('');
+      chanceHtml = `
+        <label class="ctl">Coleção <select id="st-set">${boosterSets.map((s) => `<option value="${esc(s.id)}"${s.id === cs.id ? ' selected' : ''}>${esc(sname(s))}</option>`).join('')}</select></label>
+        ${worst ? `<p class="chance-head">Para completar só abrindo boosters: <b>~${fmtInt(worst[1])} boosters</b>, limitado pela raridade mais difícil (${esc(RATE_LABEL[worst[0]])}).</p>` : '<p class="chance-head"><b>Tudo o que vem em booster já está marcado.</b></p>'}
+        <div class="table-wrap"><table class="stable">
+          <thead><tr><th>Tipo</th><th>Tenho</th><th title="Chance de vir uma carta nova desse tipo em cada booster">Nova por booster</th><th>Boosters p/ completar</th></tr></thead>
+          <tbody>${body}</tbody></table></div>
+        <details class="rates"><summary>Ajustar taxas de abertura</summary>
+          <p class="muted">Médias aproximadas para os boosters do bloco Mega. Mude se você tiver números melhores; vale para todas as coleções.</p>
+          <div class="rates-grid">${Object.keys(RATE_DEFAULT).map((k) => {
+            const per = r[k] >= 1;
+            return `<label>${esc(RATE_LABEL[k])}<span class="rate-in">${per ? '' : '1 a cada'}
+              <input type="number" min="${per ? '0.1' : '1'}" step="${per ? '0.1' : '1'}" data-rate="${k}" data-kind="${per ? 'per' : 'every'}" value="${per ? r[k] : Math.round(1 / r[k])}">
+              ${per ? 'por booster' : 'boosters'}</span></label>`;
+          }).join('')}</div>
+          <button class="btn" id="rates-reset">Voltar aos valores padrão</button>
+        </details>
+        <p class="muted small">Estimativa matemática (problema do colecionador de figurinhas). Não considera trocas, compras avulsas nem variações entre lotes.</p>`;
+    }
+
+    const ach = achievementsData();
+    const achDone = ach.filter((a) => a.done).length;
+    main.innerHTML = `<div class="stats">
+      <section class="hero-sum">
+        <h2>Estatísticas <span class="lang-tag">${isPt() ? 'em português' : 'em inglês'}</span></h2>
+        <div class="sum-stats">
+          <div><b>${pctTxt(total ? have / total : 0)}</b><span>do master set</span></div>
+          <div><b>${have.toLocaleString('pt-BR')}</b><span>de ${total.toLocaleString('pt-BR')} variantes</span></div>
+          <div><b>${cardsHave.toLocaleString('pt-BR')}</b><span>de ${cards.toLocaleString('pt-BR')} cartas</span></div>
+          <div><b>${physical.toLocaleString('pt-BR')}</b><span>cartas físicas</span></div>
+          <div><b>${dupes.toLocaleString('pt-BR')}</b><span>repetidas</span></div>
+          <div><b>${wishes}</b><span>na lista de desejos</span></div>
+          ${paidN ? `<div><b>${paid.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</b><span>pagos (${paidN} cartas)</span></div>` : ''}
+        </div>
+      </section>
+
+      <div class="panel"><h3>Evolução</h3>${chart}</div>
+
+      <div class="panel"><h3>Por tipo</h3>
+        ${CATS.filter(([id]) => byCat.has(id)).map(([id, label]) => barRow(esc(label), byCat.get(id).have, byCat.get(id).total)).join('')}
+      </div>
+
+      <div class="panel"><h3>Por coleção</h3>
+        ${perSet.map(([s, st]) => barRow(`<a href="#/set/${encodeURIComponent(s.id)}">${esc(sname(s))}</a>`, st.have, st.total, ` · ${pctTxt(st.pct)}`)).join('')}
+      </div>
+
+      <div class="panel" id="chances"><h3>Chances de tirar o que falta</h3>${chanceHtml}</div>
+
+      <div class="panel"><h3>Conquistas <small>${achDone} de ${ach.length}</small></h3>
+        <div class="ach-grid">${ach.map((a) => `<div class="ach${a.done ? ' done' : ''}">
+          <span class="medal" aria-hidden="true">${a.done ? CHECK : ''}</span>
+          <div><strong>${esc(a.title)}</strong><small>${esc(a.desc)}</small>
+          ${!a.done && a.goal > 1 ? `<div class="bar thin"><i style="width:${((a.have / a.goal) * 100).toFixed(1)}%"></i></div><small class="tab">${a.have}/${a.goal}</small>` : ''}</div>
+        </div>`).join('')}</div>
+      </div>
+    </div>`;
+    const sel = $('#st-set');
+    if (sel) sel.addEventListener('change', () => { current.statsSet = sel.value; renderStats(); $('#chances').scrollIntoView(); });
+    for (const inp of main.querySelectorAll('[data-rate]')) inp.addEventListener('change', () => {
+      const v = parseFloat(inp.value);
+      if (!(v > 0)) return;
+      state.settings.rates = { ...(state.settings.rates || {}), [inp.dataset.rate]: inp.dataset.kind === 'per' ? v : 1 / v };
+      save(); renderStats(); $('#chances').scrollIntoView(); $('#chances details').open = true;
+    });
+    const rr = $('#rates-reset');
+    if (rr) rr.addEventListener('click', () => { state.settings.rates = null; save(); renderStats(); $('#chances').scrollIntoView(); });
+  }
+
+  // Barras por semana (uma série: dispensa legenda; o título nomeia). Dica ao passar o mouse com <title>.
+  function weekChart(weeks, now, WEEK) {
+    const W = 640, H = 180, padL = 30, padB = 26, padT = 18;
+    const max = Math.max(...weeks, 1);
+    const nice = max <= 5 ? 5 : max <= 10 ? 10 : Math.ceil(max / 10) * 10;
+    const bw = (W - padL) / weeks.length;
+    const y = (v) => H - padB - (v / nice) * (H - padB - padT);
+    const fmt = (d) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    const total = weeks.reduce((a, b) => a + b, 0);
+    if (!total) return '<p class="muted">Nada marcado nas últimas 12 semanas. As barras aparecem conforme você marca cartas.</p>';
+    const bars = weeks.map((v, i) => {
+      const start = new Date(now - (weeks.length - i) * WEEK + 1);
+      const x = padL + i * bw + bw * 0.18, w = bw * 0.64;
+      const top = y(v), h = H - padB - top;
+      const label = `Semana de ${fmt(start)}: ${v} variantes`;
+      return `<g class="wbar"><title>${label}</title>
+        <rect class="hit" x="${padL + i * bw}" y="${padT}" width="${bw}" height="${H - padB - padT}"/>
+        ${v ? `<path class="mark" d="M${x},${H - padB} V${top + 4} q0,-4 4,-4 h${w - 8} q4,0 4,4 V${H - padB} Z"/>` : ''}
+        ${v && v === max ? `<text class="vlab" x="${x + w / 2}" y="${top - 5}" text-anchor="middle">${v}</text>` : ''}
+        ${i % 3 === 0 || i === weeks.length - 1 ? `<text class="xlab" x="${padL + i * bw + bw / 2}" y="${H - 8}" text-anchor="middle">${fmt(start)}</text>` : ''}
+      </g>`;
+    }).join('');
+    return `<p class="muted">Variantes marcadas por semana · ${total} nas últimas 12 semanas</p>
+      <div class="chart-wrap"><svg class="wchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Variantes marcadas por semana nas últimas 12 semanas, total ${total}">
+        <line class="grid" x1="${padL}" x2="${W}" y1="${y(nice)}" y2="${y(nice)}"/><text class="ylab" x="${padL - 6}" y="${y(nice) + 4}" text-anchor="end">${nice}</text>
+        <line class="grid" x1="${padL}" x2="${W}" y1="${y(nice / 2)}" y2="${y(nice / 2)}"/><text class="ylab" x="${padL - 6}" y="${y(nice / 2) + 4}" text-anchor="end">${nice / 2}</text>
+        <line class="axis" x1="${padL}" x2="${W}" y1="${H - padB}" y2="${H - padB}"/>
+        ${bars}
+      </svg></div>`;
+  }
+
   /* ---------------- Idioma ---------------- */
   function syncLangBtn() {
     const b = $('#btn-lang');
@@ -680,6 +1180,8 @@
       renderCats(); updateProgress(); renderSet(); window.scrollTo(0, y);
       if (!$('#sheet').hidden && sheetIdx != null) renderSheet();
     } else if (current.view === 'settings') renderSettings();
+    else if (current.view === 'stats') renderStats();
+    else if (current.view === 'binder') renderBinder(current.set);
     else renderHome();
     toast(isPt() ? 'Coleção em português' : 'Coleção em inglês');
   }
@@ -723,7 +1225,7 @@
           <span class="chip">MHR</span><span>Mega Hiper Rara (Gold)</span>
           <span class="chip">MAR</span><span>Mega Ataque Rara</span>
         </div>
-        <small style="color:var(--muted);display:block;padding-bottom:12px">Atalhos: digite o número e Enter para marcar a próxima variante que falta. Use sufixos para escolher: <b>45r</b> reverse, <b>45pb</b> Poké Ball, <b>45f</b> foil, <b>45n</b> normal. Na carta aberta, teclas 1–9 marcam e ← → navegam.</small>
+        <small style="color:var(--muted);display:block;padding-bottom:12px">Atalhos na busca da coleção: <b>45</b> + Enter marca a próxima variante que falta; sufixos escolhem a variante (<b>45r</b> reverse, <b>45pb</b> Poké Ball, <b>45f</b> foil, <b>45n</b> normal). <b>45+</b> ou <b>45r+</b> soma uma repetida. <b>1-30</b> marca a primeira variante das cartas 1 a 30; <b>1-30r</b> as reverses. Na carta aberta, teclas 1–9 marcam e ← → navegam.</small>
       </div>
 
       <div class="panel">
@@ -784,15 +1286,17 @@
         setTimeout(() => { reset.classList.remove('armed'); reset.textContent = `Apagar progresso em ${LANG_NAME[lp.slice(0, 2)]}`; }, 4000);
         return;
       }
-      const before = Object.keys(state.owned).filter((k) => k.startsWith(lp));
-      for (const k of before) setOwnedKey(k, false);
+      const before = Object.entries(state.owned).filter(([k]) => k.startsWith(lp));
+      const beforeMeta = Object.entries(state.meta).filter(([k]) => k.startsWith(lp));
+      for (const [k] of before) setQtyKey(k, 0);
+      for (const [k] of beforeMeta) setMeta(k, null);
       save(); renderSettings();
-      toast(`Progresso em ${LANG_NAME[lp.slice(0, 2)]} apagado`, { undo: () => { for (const k of before) setOwnedKey(k, true); save(); renderSettings(); } });
+      toast(`Progresso em ${LANG_NAME[lp.slice(0, 2)]} apagado`, { undo: () => { for (const [k, v] of before) setQtyKey(k, v); for (const [k, v] of beforeMeta) setMeta(k, v); save(); renderSettings(); } });
     });
   }
 
   function backupText() {
-    return JSON.stringify({ app: 'masterset-mega', version: 3, exported: new Date().toISOString(), owned: Object.keys(state.owned).sort(), settings: state.settings });
+    return JSON.stringify({ app: 'masterset-mega', version: 4, exported: new Date().toISOString(), owned: state.owned, meta: state.meta, settings: state.settings });
   }
   function exportBackup() {
     const blob = new Blob([backupText()], { type: 'application/json' });
@@ -806,16 +1310,19 @@
   function importBackup(text) {
     let data;
     try { data = JSON.parse(text); } catch { toast('Arquivo inválido: não é um backup deste app', { error: true }); return; }
-    if (!data || data.app !== 'masterset-mega' || !Array.isArray(data.owned)) { toast('Arquivo inválido: não é um backup deste app', { error: true }); return; }
+    if (!data || data.app !== 'masterset-mega' || !data.owned || typeof data.owned !== 'object') { toast('Arquivo inválido: não é um backup deste app', { error: true }); return; }
+    // Versões antigas guardavam uma lista de chaves; a atual guarda { chave: quantidade }.
+    const entries = Array.isArray(data.owned) ? data.owned.map((k) => [k, 1]) : Object.entries(data.owned);
     const added = [];
-    for (let k of data.owned) {
+    for (let [k, qn] of entries) {
       if (typeof k !== 'string') continue;
       if (/^[^:/]+\/[^/]+\/[^/]+$/.test(k)) k = langPrefix() + k; // backup antigo, sem idioma
-      if (/^(pt|en):[^/]+\/[^/]+\/[^/]+$/.test(k) && !state.owned[k]) { setOwnedKey(k, true); added.push(k); }
+      if (/^(pt|en):[^/]+\/[^/]+\/[^/]+$/.test(k) && !k.includes('#') && !state.owned[k]) { setQtyKey(k, +qn || 1); added.push(k); }
     }
-    if (data.settings) state.settings = { ...defaults, ...data.settings };
+    for (const [k, v] of Object.entries(data.meta || {})) if (/^(pt|en):[^/]+\/[^/]+\/[^/]+$/.test(k) && k.includes('#') && !state.meta[k]) setMeta(k, v);
+    if (data.settings) state.settings = { ...defaults, ...data.settings, ach: state.settings.ach };
     save(); applyTheme(); syncLangBtn(); renderSettings();
-    toast(`Backup importado: ${added.length} variantes novas somadas`, { undo: () => { for (const k of added) setOwnedKey(k, false); save(); renderSettings(); } });
+    toast(`Backup importado: ${added.length} variantes novas somadas`, { undo: () => { for (const k of added) setQtyKey(k, 0); save(); renderSettings(); } });
   }
 
   /* ---------------- Sincronização (login com Google via Firebase) ---------------- */
@@ -825,11 +1332,19 @@
   const cloud = { api: null, user: null, unsub: null, configured: !!window.FIREBASE_CONFIG };
   let syncStatus = 'off', syncError = '', syncTimer, pushing = false, pushAgain = false, lastSync = 0;
 
+  // Valor atual de uma chave: quantidade (variantes) ou objeto/1 (desejos e detalhes). 0 = vazio.
+  const valueOf = (k) => (k.includes('#') ? (state.meta[k] ?? 0) : (state.owned[k] || 0));
+  const isEmpty = (v) => !v;
   function localMarks() {
     const marks = {};
-    for (const k of Object.keys(state.ts)) marks[k] = [state.owned[k] ? 1 : 0, state.ts[k]];
-    for (const k of Object.keys(state.owned)) if (!marks[k]) marks[k] = [1, 0];
+    for (const k of Object.keys(state.ts)) marks[k] = [valueOf(k), state.ts[k]];
+    for (const k of Object.keys(state.owned)) if (!marks[k]) marks[k] = [state.owned[k], 0];
+    for (const k of Object.keys(state.meta)) if (!marks[k]) marks[k] = [state.meta[k], 0];
     return marks;
+  }
+  function applyValue(k, v) {
+    if (k.includes('#')) { if (isEmpty(v)) delete state.meta[k]; else state.meta[k] = v; }
+    else { const n = typeof v === 'number' ? v : (v ? 1 : 0); if (n > 0) state.owned[k] = n; else delete state.owned[k]; }
   }
   const parseMarks = (data) => { try { return JSON.parse((data && data.marks) || '{}'); } catch { return {}; } };
 
@@ -838,18 +1353,18 @@
     let changed = false, push = false;
     for (const [k, val] of Object.entries(r || {})) {
       if (!Array.isArray(val) || !KEY_RE.test(k)) continue;
-      const on = !!val[0], t = +val[1] || 0;
-      const lt = k in state.ts ? state.ts[k] : (state.owned[k] ? 0 : -1);
-      const lon = !!state.owned[k];
-      if (t > lt || (t === lt && on && !lon)) {
-        if (on) state.owned[k] = 1; else delete state.owned[k];
+      const rvVal = val[0], t = +val[1] || 0;
+      const lv = valueOf(k);
+      const lt = k in state.ts ? state.ts[k] : (isEmpty(lv) ? -1 : 0);
+      if (t > lt || (t === lt && !isEmpty(rvVal) && isEmpty(lv))) {
+        applyValue(k, rvVal);
         state.ts[k] = t;
-        if (on !== lon) changed = true;
+        if (JSON.stringify(valueOf(k)) !== JSON.stringify(lv)) changed = true;
       }
     }
-    for (const [k, [on, t]] of Object.entries(localMarks())) {
+    for (const [k, [v, t]] of Object.entries(localMarks())) {
       const rv = r && r[k];
-      if (!rv || (+rv[1] || 0) < t || (!!rv[0] !== !!on)) { push = true; break; }
+      if (!rv || (+rv[1] || 0) < t || JSON.stringify(rv[0]) !== JSON.stringify(v)) { push = true; break; }
     }
     return { changed, push };
   }
@@ -858,7 +1373,7 @@
 
   function onRemoteData(data) {
     const { changed, push } = mergeRemote(parseMarks(data));
-    if (changed) { persistLocal(); refreshAfterRemote(); }
+    if (changed) { persistLocal(); refreshAfterRemote(); scheduleAchievements(); }
     lastSync = Date.now();
     if (push) scheduleSync(300);
     else if (syncStatus !== 'pending' && !pushing) setSyncStatus('ok');
@@ -875,7 +1390,7 @@
         const res = mergeRemote(parseMarks(data));
         changed = changed || res.changed;
         if (!res.push && data) return null;
-        return { app: 'masterset-mega', version: 3, updated: new Date().toISOString(), marks: JSON.stringify(localMarks()) };
+        return { app: 'masterset-mega', version: 4, updated: new Date().toISOString(), marks: JSON.stringify(localMarks()) };
       });
       if (changed) { persistLocal(); refreshAfterRemote(); }
       lastSync = Date.now(); syncError = '';
@@ -906,6 +1421,8 @@
       renderSet(); updateProgress(); renderCats(); window.scrollTo(0, y);
       if (!$('#sheet').hidden && sheetIdx != null) renderSheet();
     } else if (current.view === 'home') renderHome();
+    else if (current.view === 'stats') renderStats();
+    else if (current.view === 'binder') renderBinder(current.set);
     else if (current.view === 'settings') { const c = $('#sync-status'); if (c) c.innerHTML = syncStatusHtml(); }
   }
 
@@ -1018,6 +1535,7 @@
   applyTheme();
   syncLangBtn();
   route();
+  checkAchievements();
   setSyncStatus(cloud.configured ? 'loading' : 'off');
   initCloud();
 

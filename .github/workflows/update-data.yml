@@ -1,0 +1,45 @@
+# Toda segunda-feira baixa as coleções da série Mega Evolução na TCGdex.
+# Se aparecer coleção ou carta nova, atualiza data/cards.js e publica o site.
+name: Atualizar coleções
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'   # segundas, 06:00 em Brasília
+  workflow_dispatch:       # também dá para rodar à mão na aba Actions
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Baixar dados da TCGdex
+        run: node scripts/update-data.mjs
+
+      - name: Publicar se mudou
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- data/cards.js; then
+            echo "Nenhuma coleção ou carta nova."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/cards.js sw.js
+          git commit -m "Atualiza coleções da TCGdex ($(date -u +%Y-%m-%d))"
+          git push
+          # Pushes feitos pelo token da Action não disparam o Pages sozinhos: pede a publicação.
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
