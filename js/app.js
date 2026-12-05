@@ -65,10 +65,11 @@
 
   /* ---------------- Estado ---------------- */
   const defaults = { extras: false, gray: true, view: 'grid', theme: 'auto', hidden: [], lang: 'pt' };
-  let state = { owned: {}, settings: { ...defaults } };
+  // owned: variantes que tenho. ts: quando cada variante foi marcada/desmarcada (usado para juntar aparelhos).
+  let state = { owned: {}, ts: {}, settings: { ...defaults } };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    if (saved && saved.owned) state = { owned: saved.owned, settings: { ...defaults, ...(saved.settings || {}) } };
+    if (saved && saved.owned) state = { owned: saved.owned, ts: saved.ts || {}, settings: { ...defaults, ...(saved.settings || {}) } };
   } catch { /* armazenamento indisponível */ }
 
   // Migração: Normal de cartas Foil+Reverse virou variante extra ("X:normal+promo").
@@ -78,14 +79,17 @@
     const set = DATA.sets.find((s) => s.id === m[1]);
     const card = set && set.cards.find((c) => c.n === m[2]);
     if (card && !card.v.includes('N') && card.v.includes('X:normal+promo')) {
+      const nk = `${m[1]}/${m[2]}/X:normal+promo`;
       delete state.owned[k];
-      state.owned[`${m[1]}/${m[2]}/X:normal+promo`] = 1;
+      state.owned[nk] = 1;
+      state.ts[k] = state.ts[nk] = Date.now();
     }
   }
 
-  let saveTimer;
+  let saveTimer, marksDirty = false;
   function save() {
     clearTimeout(saveTimer);
+    if (marksDirty) { marksDirty = false; scheduleSync(); }
     saveTimer = setTimeout(() => {
       try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
       catch { toast('Não foi possível salvar neste navegador', { error: true }); }
@@ -94,10 +98,17 @@
   window.addEventListener('pagehide', () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {} });
 
   const okey = (setId, n, v) => `${setId}/${n}/${v}`;
+  function setOwnedKey(k, on) {
+    if (on) state.owned[k] = 1; else delete state.owned[k];
+    state.ts[k] = Date.now();
+    marksDirty = true;
+  }
   const has = (setId, n, v) => !!state.owned[okey(setId, n, v)];
   function setOwned(setId, n, v, on) {
     const k = okey(setId, n, v);
     if (on) state.owned[k] = 1; else delete state.owned[k];
+    state.ts[k] = Date.now();
+    marksDirty = true;
   }
 
   const setsById = new Map(DATA.sets.map((s) => [s.id, s]));
@@ -265,7 +276,7 @@
       ${mainSets.length ? `<div class="section-label">Coleções principais</div><div class="sets">${mainSets.map(card).join('')}</div>` : ''}
       ${otherSets.length ? `<div class="section-label">Promos e especiais</div><div class="sets">${otherSets.map(card).join('')}</div>` : ''}
       ${!visible.length ? `<div class="empty"><b>Nenhuma coleção visível</b>Ative coleções em <a href="#/ajustes">Ajustes</a>.</div>` : ''}
-      <p class="foot">Dados: TCGdex, atualizados em ${esc(DATA.generated.split('-').reverse().join('/'))}. Seu progresso fica salvo neste aparelho.</p>`;
+      <p class="foot">Dados: TCGdex, atualizados em ${esc(DATA.generated.split('-').reverse().join('/'))}. ${sync.token ? 'Progresso sincronizado com o GitHub.' : 'Seu progresso fica salvo neste aparelho. Para usar no celular e no computador, ative a sincronização em <a href="#/ajustes">Ajustes</a>.'}</p>`;
   }
 
   /* ---------------- Coleção ---------------- */
@@ -675,6 +686,8 @@
     const hidden = new Set(s.hidden);
     const count = Object.keys(state.owned).length;
     main.innerHTML = `<div class="settings">
+      <div class="panel" id="sync-panel">${syncPanelHtml()}</div>
+
       <div class="panel">
         <h3>Contagem</h3>
         <label class="opt" for="opt-extras"><div><strong>Incluir variantes extras</strong>
@@ -713,7 +726,7 @@
       <div class="panel">
         <h3>Backup</h3>
         <div class="opt"><div><strong>${count.toLocaleString('pt-BR')} variantes marcadas</strong>
-          <small>O progresso fica salvo só neste navegador. Exporte um arquivo para guardar ou levar para outro aparelho (celular ↔ computador).</small></div></div>
+          <small>Cópia de segurança em arquivo ou texto. Importar soma ao que já existe, sem apagar nada.</small></div></div>
         <div class="btn-row">
           <button class="btn primary" id="btn-export">Exportar backup</button>
           <label class="btn" for="file-import">Importar backup</label>
@@ -729,6 +742,7 @@
       </div>
       <p class="foot">Dados e imagens das cartas: <a href="https://tcgdex.dev" target="_blank" rel="noopener">TCGdex</a> (${esc(DATA.generated.split('-').reverse().join('/'))}). Pokémon e suas marcas pertencem à Nintendo, Creatures e GAME FREAK. App não oficial.</p>
     </div>`;
+    bindSyncPanel();
     $('#opt-theme').value = s.theme;
     $('#opt-lang').value = s.lang;
     $('#opt-lang').addEventListener('change', (e) => setLang(e.target.value));
@@ -760,9 +774,10 @@
         setTimeout(() => { reset.classList.remove('armed'); reset.textContent = 'Apagar tudo'; }, 4000);
         return;
       }
-      const before = state.owned;
-      state.owned = {}; save(); renderSettings();
-      toast('Progresso apagado', { undo: () => { state.owned = before; save(); renderSettings(); } });
+      const before = Object.keys(state.owned);
+      for (const k of before) setOwnedKey(k, false);
+      save(); renderSettings();
+      toast('Progresso apagado', { undo: () => { for (const k of before) setOwnedKey(k, true); save(); renderSettings(); } });
     });
   }
 
@@ -782,20 +797,233 @@
     let data;
     try { data = JSON.parse(text); } catch { toast('Arquivo inválido: não é um backup deste app', { error: true }); return; }
     if (!data || data.app !== 'masterset-mega' || !Array.isArray(data.owned)) { toast('Arquivo inválido: não é um backup deste app', { error: true }); return; }
-    const before = state.owned;
-    const merged = { ...state.owned };
-    let added = 0;
-    for (const k of data.owned) if (typeof k === 'string' && !merged[k]) { merged[k] = 1; added++; }
-    state.owned = merged;
+    const added = [];
+    for (const k of data.owned) if (typeof k === 'string' && /^[^/]+\/[^/]+\/[^/]+$/.test(k) && !state.owned[k]) { setOwnedKey(k, true); added.push(k); }
     if (data.settings) state.settings = { ...defaults, ...data.settings };
-    save(); applyTheme(); renderSettings();
-    toast(`Backup importado: ${added} variantes novas somadas`, { undo: () => { state.owned = before; save(); renderSettings(); } });
+    save(); applyTheme(); syncLangBtn(); renderSettings();
+    toast(`Backup importado: ${added.length} variantes novas somadas`, { undo: () => { for (const k of added) setOwnedKey(k, false); save(); renderSettings(); } });
   }
+
+  /* ---------------- Sincronização (Gist secreto no GitHub) ---------------- */
+  // Cada variante guarda [tenho?, quando mudou]. Ao juntar dois aparelhos, vale a mudança mais recente.
+  const SYNC_KEY = 'masterset-mega-sync';
+  const GIST_FILE = 'masterset-mega.json';
+  const GH = 'https://api.github.com';
+  const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Master%20Set%20Mega';
+  let sync = { token: '', gistId: '', user: '', last: 0 };
+  try { sync = { ...sync, ...(JSON.parse(localStorage.getItem(SYNC_KEY) || '{}')) }; } catch {}
+  let syncStatus = sync.token ? 'idle' : 'off', syncError = '', syncBusy = false, syncAgain = false, syncTimer;
+  const saveSync = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch {} };
+
+  async function gh(path, opts = {}) {
+    const res = await fetch(GH + path, {
+      ...opts,
+      cache: 'no-store',
+      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${sync.token}`, ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+    });
+    if (res.status === 401) throw Object.assign(new Error('Token inválido ou expirado. Gere um novo e conecte de novo.'), { auth: true });
+    if (res.status === 403 || res.status === 404) {
+      const body = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(res.status === 404 ? 'Gist não encontrado. Ele foi apagado?' : (body.message || 'Acesso negado pelo GitHub. O token precisa da permissão “gist”.')), { gone: res.status === 404, auth: res.status === 403 });
+    }
+    if (!res.ok) throw new Error(`GitHub respondeu ${res.status}`);
+    return res.status === 204 ? null : res.json();
+  }
+
+  function localMarks() {
+    const marks = {};
+    for (const k of Object.keys(state.ts)) marks[k] = [state.owned[k] ? 1 : 0, state.ts[k]];
+    for (const k of Object.keys(state.owned)) if (!marks[k]) marks[k] = [1, 0];
+    return marks;
+  }
+  const remoteContent = () => JSON.stringify({ app: 'masterset-mega', version: 2, updated: new Date().toISOString(), marks: localMarks() });
+
+  // Junta o remoto no local. Retorna { changed: local mudou, push: remoto está desatualizado }.
+  function mergeRemote(remote) {
+    const r = (remote && remote.marks) || {};
+    let changed = false, push = false;
+    for (const [k, val] of Object.entries(r)) {
+      if (!Array.isArray(val) || !/^[^/]+\/[^/]+\/[^/]+$/.test(k)) continue;
+      const on = !!val[0], t = +val[1] || 0;
+      const lt = k in state.ts ? state.ts[k] : (state.owned[k] ? 0 : -1);
+      const lon = !!state.owned[k];
+      if (t > lt || (t === lt && on && !lon)) {
+        if (on) state.owned[k] = 1; else delete state.owned[k];
+        state.ts[k] = t;
+        if (on !== lon) changed = true;
+      }
+    }
+    const mine = localMarks();
+    for (const [k, [on, t]] of Object.entries(mine)) {
+      const rv = r[k];
+      if (!rv || (+rv[1] || 0) < t || (!!rv[0] !== !!on)) { push = true; break; }
+    }
+    return { changed, push };
+  }
+
+  async function findOrCreateGist() {
+    for (let page = 1; page <= 10; page++) {
+      const list = await gh(`/gists?per_page=100&page=${page}`);
+      const hit = list.find((g) => g.files && g.files[GIST_FILE]);
+      if (hit) return hit.id;
+      if (list.length < 100) break;
+    }
+    const g = await gh('/gists', { method: 'POST', body: JSON.stringify({
+      description: 'Master Set Mega — progresso (gerado pelo app)', public: false, files: { [GIST_FILE]: { content: remoteContent() } },
+    }) });
+    return g.id;
+  }
+
+  async function readGist() {
+    const g = await gh(`/gists/${sync.gistId}`);
+    const f = g.files && g.files[GIST_FILE];
+    if (!f) return {};
+    let text = f.content;
+    if (f.truncated && f.raw_url) text = await (await fetch(f.raw_url, { cache: 'no-store' })).text();
+    try { return JSON.parse(text || '{}'); } catch { return {}; }
+  }
+
+  async function syncNow({ quiet = true } = {}) {
+    if (!sync.token) return;
+    if (syncBusy) { syncAgain = true; return; }
+    syncBusy = true; syncAgain = false;
+    setSyncStatus('syncing');
+    try {
+      if (!sync.gistId) { sync.gistId = await findOrCreateGist(); saveSync(); }
+      let remote;
+      try { remote = await readGist(); }
+      catch (e) { if (!e.gone) throw e; sync.gistId = await findOrCreateGist(); saveSync(); remote = await readGist(); }
+      const { changed, push } = mergeRemote(remote);
+      if (changed) { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {} refreshAfterRemote(); }
+      if (push) await gh(`/gists/${sync.gistId}`, { method: 'PATCH', body: JSON.stringify({ files: { [GIST_FILE]: { content: remoteContent() } } }) });
+      sync.last = Date.now(); saveSync();
+      syncError = '';
+      setSyncStatus('ok');
+      if (!quiet) toast(changed ? 'Sincronizado: progresso atualizado' : 'Sincronizado');
+    } catch (e) {
+      const offline = !navigator.onLine || e instanceof TypeError;
+      syncError = offline ? 'Sem conexão. As marcações ficam guardadas e sobem quando voltar a internet.' : e.message;
+      setSyncStatus(offline ? 'offline' : 'error');
+      if (!quiet) toast(offline ? 'Sem conexão para sincronizar' : e.message, { error: true });
+    } finally {
+      syncBusy = false;
+      if (syncAgain) scheduleSync(300);
+    }
+  }
+
+  function scheduleSync(ms = 1500) {
+    if (!sync.token) return;
+    clearTimeout(syncTimer);
+    if (syncStatus !== 'syncing') setSyncStatus('pending');
+    syncTimer = setTimeout(() => syncNow(), ms);
+  }
+
+  function refreshAfterRemote() {
+    if (current.view === 'set') {
+      const y = window.scrollY;
+      renderSet(); updateProgress(); renderCats(); window.scrollTo(0, y);
+      if (!$('#sheet').hidden && sheetIdx != null) renderSheet();
+    } else if (current.view === 'home') renderHome();
+  }
+
+  const SYNC_LABEL = { off: 'Desligada', idle: 'Conectado', pending: 'Alterações a enviar…', syncing: 'Sincronizando…', ok: 'Sincronizado', offline: 'Sem conexão', error: 'Erro' };
+  function setSyncStatus(st) {
+    syncStatus = st;
+    const dot = $('#sync-dot');
+    dot.hidden = st === 'off';
+    dot.dataset.s = st;
+    $('#btn-settings').title = st === 'off' ? 'Ajustes' : `Ajustes · Sincronização: ${SYNC_LABEL[st]}`;
+    const line = $('#sync-status');
+    if (line) line.innerHTML = syncStatusHtml();
+  }
+  function fmtTime(t) {
+    if (!t) return 'nunca';
+    const d = new Date(t);
+    const today = new Date().toDateString() === d.toDateString();
+    return today ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  function syncStatusHtml() {
+    const cls = syncStatus === 'error' || syncStatus === 'offline' ? 'bad' : syncStatus === 'ok' || syncStatus === 'idle' ? 'good' : '';
+    return `<span class="sync-pill ${cls}">${esc(SYNC_LABEL[syncStatus])}</span> Última sincronização: ${esc(fmtTime(sync.last))}${syncError ? `<br><span class="sync-err">${esc(syncError)}</span>` : ''}`;
+  }
+
+  function syncPanelHtml() {
+    if (sync.token) {
+      return `<h3>Sincronização</h3>
+        <div class="opt"><div><strong>Conectado ao GitHub${sync.user ? ` como @${esc(sync.user)}` : ''}</strong>
+          <small id="sync-status">${syncStatusHtml()}</small></div></div>
+        <small class="sync-help">Nos outros aparelhos, abra Ajustes e conecte com um token da mesma conta. O app encontra o mesmo progresso sozinho.</small>
+        <div class="btn-row">
+          <button class="btn primary" id="btn-sync-now">Sincronizar agora</button>
+          ${sync.gistId ? `<a class="btn" href="https://gist.github.com/${esc(sync.user)}/${esc(sync.gistId)}" target="_blank" rel="noopener">Ver no GitHub</a>` : ''}
+          <button class="btn danger" id="btn-sync-off">Desconectar este aparelho</button>
+        </div>`;
+    }
+    return `<h3>Sincronização</h3>
+      <div class="opt"><div><strong>Usar no celular e no computador</strong>
+        <small>O progresso é guardado num Gist secreto da sua conta do GitHub, e cada aparelho conectado puxa e envia as marcações automaticamente.</small></div></div>
+      <ol class="sync-steps">
+        <li><a href="${TOKEN_URL}" target="_blank" rel="noopener">Crie um token no GitHub</a>. Deixe marcada só a permissão <b>gist</b>, escolha a validade e toque em <i>Generate token</i>.</li>
+        <li>Copie o token (começa com <code>ghp_</code>) e cole aqui:</li>
+      </ol>
+      <form class="sync-form" id="sync-form">
+        <input id="sync-token" type="password" autocomplete="off" spellcheck="false" placeholder="ghp_…" aria-label="Token do GitHub">
+        <button class="btn primary" type="submit" id="btn-sync-connect">Conectar</button>
+      </form>
+      <small class="sync-help">Faça o mesmo em cada aparelho (pode gerar um token por aparelho). O token fica salvo só neste navegador e só dá acesso aos seus Gists.</small>
+      ${syncError ? `<small class="sync-err" style="display:block;padding-bottom:12px">${esc(syncError)}</small>` : ''}`;
+  }
+
+  function bindSyncPanel() {
+    const form = $('#sync-form');
+    if (form) form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const token = $('#sync-token').value.trim();
+      if (!token) { $('#sync-token').focus(); return; }
+      const btn = $('#btn-sync-connect');
+      btn.disabled = true; btn.textContent = 'Conectando…';
+      sync = { token, gistId: '', user: '', last: 0 };
+      try {
+        const me = await gh('/user');
+        sync.user = me.login || '';
+        saveSync();
+        await syncNow();
+        if (syncStatus === 'error' || syncStatus === 'offline') throw new Error(syncError);
+        renderSettings();
+        toast(`Conectado como @${sync.user}. Progresso sincronizado`);
+      } catch (err) {
+        syncError = err instanceof TypeError ? 'Sem conexão com o GitHub. Tente de novo.' : err.message;
+        sync = { token: '', gistId: '', user: '', last: 0 };
+        saveSync(); setSyncStatus('off'); renderSettings();
+      }
+    });
+    const now = $('#btn-sync-now');
+    if (now) now.addEventListener('click', () => syncNow({ quiet: false }));
+    const off = $('#btn-sync-off');
+    if (off) off.addEventListener('click', () => {
+      if (!off.classList.contains('armed')) {
+        off.classList.add('armed'); off.textContent = 'Toque de novo para desconectar';
+        setTimeout(() => { off.classList.remove('armed'); off.textContent = 'Desconectar este aparelho'; }, 4000);
+        return;
+      }
+      sync = { token: '', gistId: '', user: '', last: 0 };
+      syncError = '';
+      saveSync(); setSyncStatus('off'); renderSettings();
+      toast('Aparelho desconectado. O progresso continua salvo aqui e no GitHub');
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
+  window.addEventListener('online', () => syncNow());
+  window.addEventListener('pagehide', () => { if (syncStatus === 'pending') { clearTimeout(syncTimer); syncNow(); } });
+  setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 60000);
 
   /* ---------------- Início ---------------- */
   applyTheme();
   syncLangBtn();
   route();
+  setSyncStatus(syncStatus);
+  syncNow();
 
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));

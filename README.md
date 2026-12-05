@@ -18,8 +18,16 @@ Funciona no computador e no celular, pode ser instalado na tela inicial e funcio
 - **Idioma (PT/EN)**: o botão no topo troca nomes, imagens e nomes das coleções entre português e inglês. Se não houver versão em português, mostra a inglesa. O progresso é o mesmo nos dois idiomas.
 - **Ajustes**: incluir variantes extras (carimbadas, Cosmos, jumbo), tema, coleções exibidas, backup.
 
-O progresso fica salvo no navegador de cada aparelho. Para levar de um aparelho para o outro use
-**Ajustes › Backup** (exportar/importar arquivo, ou copiar/colar como texto). A importação soma, não apaga.
+## Sincronizar celular e computador
+
+Em **Ajustes › Sincronização**, crie um token do GitHub só com a permissão `gist` e cole no app.
+O progresso fica num Gist secreto (`masterset-mega.json`) na sua conta. Faça o mesmo em cada aparelho:
+o app encontra o mesmo Gist pela conta e junta as marcações (vale a mudança mais recente de cada variante).
+Sincroniza ao abrir o app, ao voltar para ele, a cada minuto e logo depois de cada marcação. Offline, as
+marcações ficam guardadas e sobem quando a internet volta.
+
+Sem sincronização, o progresso fica só no navegador do aparelho. **Ajustes › Backup** exporta/importa
+arquivo ou texto (a importação soma, não apaga).
 
 ## Rodar localmente
 
