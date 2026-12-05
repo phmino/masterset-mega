@@ -38,7 +38,10 @@
       <button class="icon-btn" id="btn-menu" aria-label="Ações da coleção" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
       </button>
-      <button class="lang-btn" id="btn-lang" aria-label="Idioma das cartas">PT</button>
+      <div class="lang-seg" id="lang-seg" role="group" aria-label="Coleção (idioma das cartas)">
+        <button data-lang="pt" aria-pressed="true" title="Coleção em português">PT</button>
+        <button data-lang="en" aria-pressed="false" title="Coleção em inglês">EN</button>
+      </div>
       <a class="icon-btn" href="#/estatisticas" id="btn-stats" aria-label="Estatísticas e conquistas" title="Estatísticas e conquistas">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-7"/></svg>
       </a>

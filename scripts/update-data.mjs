@@ -50,14 +50,42 @@ async function loadSet(id) {
   return set;
 }
 
-// Lista da coleção em português (nomes e imagens PT). Uma requisição por coleção.
+// Coleção em português: lista, nomes, imagens e as variantes de cada carta lançadas em PT.
 async function loadPt(id) {
   if (rawDir) {
-    try { return JSON.parse(await readFile(path.join(rawDir, `pt-${id}.json`), 'utf8')); } catch {}
+    try {
+      const cached = JSON.parse(await readFile(path.join(rawDir, `pt-${id}.json`), 'utf8'));
+      if (cached.cards.every((c) => 'variants_detailed' in c || 'variants' in c)) return cached;
+    } catch {}
   }
-  try { return await get(`https://api.tcgdex.net/v2/pt/sets/${encodeURIComponent(id)}`); }
+  let set;
+  try { set = await get(`https://api.tcgdex.net/v2/pt/sets/${encodeURIComponent(id)}`); }
   catch { return null; }
+  const queue = [...set.cards];
+  const cards = [];
+  await Promise.all(
+    Array.from({ length: 12 }, async () => {
+      while (queue.length) {
+        const c = queue.shift();
+        try {
+          const d = await get(`https://api.tcgdex.net/v2/pt/cards/${encodeURIComponent(c.id)}`);
+          for (const v of d.variants_detailed || []) { delete v.pricing; delete v.thirdParty; }
+          cards.push({ id: d.id, localId: d.localId, name: d.name, image: d.image, variants: d.variants, variants_detailed: d.variants_detailed });
+        } catch { cards.push(c); }
+      }
+    })
+  );
+  set.cards = cards;
+  return set;
 }
+
+// Nomes de padrões/carimbos em português → chaves usadas no app (só para variantes que não existem em inglês).
+const PT_SLUG = {
+  'Poké Bola': 'pokeball', 'Bola Mestra': 'masterball', Energia: 'energy', 'Bola do Anoitecer': 'duskball',
+  'Bola Amigável': 'friendball', 'Bola do Amor': 'loveball', 'Bola Rápida': 'quickball', 'Equipe Rocket': 'team-rocket',
+  Cosmos: 'cosmos', 'Logo da coleção': 'set-logo',
+};
+const slug = (x) => PT_SLUG[x] || String(x).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
 const RARITY = {
   Common: 'C',
@@ -111,6 +139,13 @@ const ORDER = (k) => {
   return 9;
 };
 
+// Regra do master set: carta com Foil + Reverse → a Normal só sai em produtos promocionais (vira extra).
+function finishKeys(keys) {
+  if (keys.includes('H') && keys.some((k) => k === 'R' || k.startsWith('R-')) && keys.includes('N'))
+    keys = keys.map((k) => (k === 'N' ? 'X:normal+promo' : k));
+  return [...new Set(keys)].sort((a, b) => ORDER(a) - ORDER(b) || a.localeCompare(b));
+}
+
 function buildSet(set, pt) {
   const ptCards = new Map((pt?.cards || []).map((c) => [c.id, c]));
   // Carimbos presentes em ≥80% das variantes são intrínsecos à coleção (ex.: 30th).
@@ -127,16 +162,26 @@ function buildSet(set, pt) {
     .map((c) => {
       let keys = (c.variants_detailed || []).map((v) => variantKey(v, inherent));
       if (!keys.length) keys = fallbackKeys(c.variants);
-      // Carta com Foil + Reverse: a versão Normal só sai em produtos promocionais (decks, blisters),
-      // então não faz parte do master set da coleção → vira extra.
-      if (keys.includes('H') && keys.some((k) => k === 'R' || k.startsWith('R-')) && keys.includes('N'))
-        keys = keys.map((k) => (k === 'N' ? 'X:normal+promo' : k));
-      keys = [...new Set(keys)].sort((a, b) => ORDER(a) - ORDER(b) || a.localeCompare(b));
+      keys = finishKeys(keys);
+      // Variantes da versão em português (mesmos ids de variante da TCGdex que a inglesa).
+      const byId = new Map((c.variants_detailed || []).map((v) => [v.variantId, variantKey(v, inherent)]));
+      const p0 = ptCards.get(c.id);
+      let ptKeys = null;
+      if (p0 && (p0.variants_detailed || []).length) {
+        ptKeys = finishKeys(p0.variants_detailed.map((v) => byId.get(v.variantId) || variantKey({
+          type: String(v.type || '').toLowerCase(), size: v.size, foil: v.foil ? slug(v.foil) : undefined,
+          stamp: (v.stamp || []).map(slug),
+        }, inherent)));
+      }
       const out = { n: c.localId, name: c.name, r: RARITY[c.rarity] || (c.rarity && c.rarity !== 'None' ? c.rarity : '') };
       if (c.image) out.img = c.image.replace('https://assets.tcgdex.net/', '');
       const p = ptCards.get(c.id);
       if (p && p.name && p.name !== c.name) out.pn = p.name;
       if (p && p.image) out.pi = p.image.replace('https://assets.tcgdex.net/', '');
+      if (pt && !p) out.np = 1; // não existe na coleção em português
+      // Carimbos de lojas que só existem fora do Brasil não entram na coleção em português.
+      if (p) ptKeys = (ptKeys || keys).filter((k) => !/(^|\+)(gamestop|eb-games)(\+|$)/.test(k.slice(2)));
+      if (ptKeys && JSON.stringify(ptKeys) !== JSON.stringify(keys)) out.pv = ptKeys;
       if (c.illustrator) out.il = c.illustrator;
       if (c.category && c.category !== 'Pokemon') out.cat = c.category === 'Trainer' ? 'T' : 'E';
       out.v = keys;

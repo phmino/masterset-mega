@@ -133,18 +133,27 @@
   }
 
   const setsById = new Map(DATA.sets.map((s) => [s.id, s]));
-  const slots = (card) => (state.settings.extras ? card.v : card.v.filter((k) => k[0] !== 'X'));
+  // Cada idioma é um master set próprio: cartas e variantes lançadas em português podem diferir das inglesas.
+  const langVariants = (card) => (state.settings.lang === 'en' ? (card.ne ? [] : card.v) : (card.np ? [] : (card.pv || card.v)));
+  const inLang = (card) => langVariants(card).length > 0;
+  const slots = (card) => { const v = langVariants(card); return state.settings.extras ? v : v.filter((k) => k[0] !== 'X'); };
+  const langCards = (set) => set.cards.filter(inLang).length;
+  // Calcula algo como se o outro idioma estivesse ativo (para comparar as duas coleções).
+  function withLang(lang, fn) { const old = state.settings.lang; state.settings.lang = lang; try { return fn(); } finally { state.settings.lang = old; } }
 
   function setStats(set) {
-    let have = 0, total = 0, cardsHave = 0;
+    let have = 0, total = 0, cardsHave = 0, cards = 0;
     for (const c of set.cards) {
+      const all = langVariants(c);
+      if (!all.length) continue;
+      cards++;
       const ks = slots(c);
       let any = false;
       for (const k of ks) { total++; if (has(set.id, c.n, k)) { have++; any = true; } }
-      if (!any) for (const k of c.v) if (has(set.id, c.n, k)) { any = true; break; }
+      if (!any) for (const k of all) if (has(set.id, c.n, k)) { any = true; break; }
       if (any) cardsHave++;
     }
-    return { have, total, cardsHave, cards: set.cards.length, pct: total ? have / total : 0 };
+    return { have, total, cardsHave, cards, pct: total ? have / total : 0 };
   }
 
   /* ---------------- Tema ---------------- */
@@ -194,7 +203,7 @@
     const [y, m] = d.split('-');
     return new Date(+y, +m - 1, 1).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }).replace('.', '');
   };
-  const pctTxt = (p) => (p >= 1 ? '100%' : `${Math.floor(p * 1000) / 10}%`.replace('.', ','));
+  const pctTxt = (p) => (p >= 1 ? '100%' : p > 0 && p < 0.001 ? '<0,1%' : `${Math.floor(p * 1000) / 10}%`.replace('.', ','));
 
   function placeholder(set, card) {
     return `<div class="ph-card"><small>${esc(numLabel(set, card))}</small>${esc(cname(card))}</div>`;
@@ -233,7 +242,7 @@
     closeSheet(); closeMenu();
     const h = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
     const [page, arg] = h.split('/');
-    if (page === 'set' && setsById.has(arg)) openSet(setsById.get(arg));
+    if (page === 'set' && setsById.has(arg) && langCards(setsById.get(arg))) openSet(setsById.get(arg));
     else if (page === 'fichario' && setsById.has(arg)) renderBinder(setsById.get(arg));
     else if (page === 'estatisticas') renderStats();
     else if (page === 'ajustes') renderSettings();
@@ -261,7 +270,7 @@
     current.view = 'home'; current.set = null;
     setChrome({});
     const hidden = new Set(state.settings.hidden);
-    const visible = DATA.sets.filter((s) => !hidden.has(s.id));
+    const visible = DATA.sets.filter((s) => !hidden.has(s.id) && langCards(s));
     let have = 0, total = 0, done = 0, cardsHave = 0, cards = 0;
     const stats = new Map();
     for (const s of visible) {
@@ -278,7 +287,7 @@
         <div class="set-logo">${logo ? `<img src="${logo}" alt="${esc(code(s))}" data-fallback="logo"${altAttr(isPt() && s.plogo && s.logo ? `${ASSETS}${s.logo}.webp` : '')} loading="lazy">` : `<span class="ph">${esc(code(s))}</span>`}</div>
         <div class="set-info">
           <div class="set-name">${esc(sname(s))}</div>
-          <div class="set-meta"><span class="code">${esc(code(s))}</span><span>${esc(fmtDate(s.date))}</span><span>${s.cards.length} cartas</span>${isDone ? '<span class="badge-done">★ Completo</span>' : ''}</div>
+          <div class="set-meta"><span class="code">${esc(code(s))}</span><span>${esc(fmtDate(s.date))}</span><span>${stats.get(s.id).cards} cartas</span>${isDone ? '<span class="badge-done">★ Completo</span>' : ''}</div>
           <div class="bar${isDone ? ' done' : ''}"><i style="width:${(st.pct * 100).toFixed(2)}%"></i></div>
           <div class="set-nums"><span><b>${st.have}</b> / ${st.total} variantes</span><span>${pctTxt(st.pct)}</span></div>
         </div>
@@ -288,8 +297,20 @@
     const otherSets = visible.filter((s) => !main_.includes(s));
     main.innerHTML = `
       <section class="hero-sum">
-        <h2>Bloco Mega Evolução <span class="lang-tag">${isPt() ? 'em português' : 'em inglês'}</span></h2>
-        <p>Toque numa coleção e marque as variantes que você tem. Cada ficha abaixo da carta é uma versão diferente: Normal, Foil, Reverse, padrões de Poké Ball e as raras de arte especial.</p>
+        <h2>Bloco Mega Evolução</h2>
+        <div class="lang-cols" role="group" aria-label="Escolha a coleção">${['pt', 'en'].map((lg) => {
+          const st = lg === curLang() ? { have, total } : withLang(lg, () => {
+            let h = 0, t = 0;
+            for (const s of DATA.sets) if (!hidden.has(s.id)) { const x = setStats(s); h += x.have; t += x.total; }
+            return { have: h, total: t };
+          });
+          return `<button class="lang-col" data-switch-lang="${lg}" aria-pressed="${lg === curLang()}">
+            <span class="lc-tag">${lg.toUpperCase()}</span>
+            <span class="lc-name">Coleção em ${LANG_NAME[lg]}</span>
+            <span class="lc-num"><b>${pctTxt(st.total ? st.have / st.total : 0)}</b> · ${st.have.toLocaleString('pt-BR')}/${st.total.toLocaleString('pt-BR')} variantes</span>
+          </button>`;
+        }).join('')}</div>
+        <p>Cada idioma é um master set separado, com as cartas e variantes lançadas naquela língua. Toque numa coleção abaixo e marque as variantes que você tem.</p>
         <div class="sum-stats">
           <div><b>${pctTxt(total ? have / total : 0)}</b><span>do master set</span></div>
           <div><b>${have.toLocaleString('pt-BR')}</b><span>de ${total.toLocaleString('pt-BR')} variantes</span></div>
@@ -309,7 +330,7 @@
   function openSet(set) {
     if (current.set !== set) { current.status = 'all'; current.cat = 'all'; current.q = ''; $('#q').value = ''; }
     current.view = 'set'; current.set = set;
-    setChrome({ back: true, title: sname(set), codeTxt: `${code(set)} · ${fmtDate(set.date)}`, setMode: true });
+    setChrome({ back: true, title: sname(set), codeTxt: `${code(set)} · ${fmtDate(set.date)} · ${isPt() ? 'coleção PT' : 'coleção EN'}`, setMode: true });
     renderCats();
     syncSegs();
     renderSet();
@@ -518,7 +539,7 @@
   function variantFor(card, suffix) {
     const ks = slots(card);
     const v = SUFFIX[suffix] || ks.find((k) => vinfo(card, k).s.toLowerCase() === suffix);
-    return v && card.v.includes(v) ? v : null;
+    return v && langVariants(card).includes(v) ? v : null;
   }
   q.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { q.value = ''; current.q = ''; renderSet(); q.blur(); return; }
@@ -619,8 +640,8 @@
     const set = current.set;
     const card = set.cards[sheetIdx];
     const pos = current.visible.indexOf(sheetIdx);
-    const all = card.v.filter((k) => state.settings.extras || k[0] !== 'X');
-    const hiddenExtras = card.v.length - all.length;
+    const all = slots(card);
+    const hiddenExtras = langVariants(card).length - all.length;
     const big = imgUrl(card, 'high');
     const wished = isWished(set.id, card.n);
     const bp = binderPos(set, sheetIdx);
@@ -894,11 +915,26 @@
   }
 
   /* ---------------- Chances de abertura (estimativas) ---------------- */
-  // Quantas cartas de cada tipo saem por booster, em média. Valores aproximados da comunidade para
-  // os boosters do bloco Mega; podem ser ajustados nas Estatísticas.
-  const RATE_DEFAULT = { C: 4, U: 3, R: 0.75, RR: 0.2, IR: 0.11, UR: 0.067, SIR: 0.017, MHR: 0.007, MAR: 0.03, rev: 1.5, pat: 1 };
+  // Quantas cartas de cada tipo saem por booster, em média.
+  // Inglês (10 cartas): dados do TCGplayer, 5 mil+ pacotes de Mega Evolution — RR 1/5, Full Art 1/12, IR 1/9,
+  // SIR 1/101, Gold 1/1.260; 4 comuns, 3 incomuns, 2 espaços de reverse (o 2º pode virar IR/SIR/Gold) e 1 rara.
+  // Português (Copag, 6 cartas): mesma rara e mesmo espaço de reverse/IR, com 4 cartas comuns/incomuns em vez de 7
+  // e um único espaço de reverse. A Copag não divulga a distribuição: são estimativas, ajustáveis nas Estatísticas.
+  const RATES_BY_LANG = {
+    en: { C: 4, U: 3, R: 0.71, RR: 0.2, UR: 0.083, IR: 0.111, SIR: 0.0099, MHR: 0.00079, MAR: 0.025, rev: 1.88, pat: 1 },
+    pt: { C: 2.3, U: 1.7, R: 0.71, RR: 0.2, UR: 0.083, IR: 0.111, SIR: 0.0099, MHR: 0.00079, MAR: 0.025, rev: 0.88, pat: 0.88 },
+  };
+  const PACK_INFO = { en: 'Booster em inglês: 10 cartas.', pt: 'Booster em português (Copag): 6 cartas.' };
+  const RATE_DEFAULT = RATES_BY_LANG.en;
   const RATE_LABEL = { C: 'Comum', U: 'Incomum', R: 'Rara', RR: 'Rara Dupla (ex)', IR: 'Ilustração Rara', UR: 'Full Art (UR)', SIR: 'SIR / SAR', MHR: 'Gold (MHR)', MAR: 'Mega Ataque Rara', rev: 'Reverse Foil', pat: 'Reverse com padrão' };
-  const rates = () => ({ ...RATE_DEFAULT, ...(state.settings.rates || {}) });
+  const curLang = () => (state.settings.lang === 'en' ? 'en' : 'pt');
+  // Taxas salvas por idioma ({ pt: {...}, en: {...} }); formato antigo (um objeto só) é descartado.
+  const savedRates = () => { const r = state.settings.rates; return r && (r.pt || r.en) ? (r[curLang()] || {}) : {}; };
+  const rates = () => ({ ...RATES_BY_LANG[curLang()], ...savedRates() });
+  function saveRate(key, value) {
+    const r = state.settings.rates && (state.settings.rates.pt || state.settings.rates.en) ? state.settings.rates : {};
+    state.settings.rates = { ...r, [curLang()]: { ...(r[curLang()] || {}), [key]: value } };
+  }
   const inBoosters = (set) => /^me\d/.test(set.id);
   function bucketOf(card, v) {
     if (v[0] === 'X') return null;
@@ -908,7 +944,7 @@
   }
   function buckets(set) {
     const out = new Map();
-    for (const c of set.cards) for (const v of c.v) {
+    for (const c of set.cards) for (const v of langVariants(c)) {
       const b = bucketOf(c, v);
       if (!b) continue;
       const st = out.get(b) || { n: 0, missing: 0 };
@@ -932,7 +968,7 @@
     if (!inBoosters(set)) return '';
     const b = bucketOf(card, v);
     if (!b) return 'não vem em booster';
-    const key = set.id + JSON.stringify(state.settings.rates || {});
+    const key = curLang() + set.id + JSON.stringify(state.settings.rates || {}) + state.settings.extras;
     if (bucketCache.key !== key) bucketCache = { key, map: buckets(set) };
     const st = bucketCache.map.get(b);
     const r = rates()[b];
@@ -962,10 +998,10 @@
         if (c.r === 'IR') { irT++; if (any) irH++; }
         if (c.r === 'SIR') { sirT++; if (any) sirH++; }
       }
-      if (!inBoosters(set)) continue;
+      if (!inBoosters(set) || !slotsT) continue;
       if (irT) bestIR = better([irH, irT], bestIR);
       if (sirT) bestSIR = better([sirH, sirT], bestSIR);
-      bestBasic = better([cardsH, set.cards.length], bestBasic);
+      if (langCards(set)) bestBasic = better([cardsH, langCards(set)], bestBasic);
       bestMaster = better([slotsH, slotsT], bestMaster);
     }
     const other = lp === 'pt:' ? 'en:' : 'pt:';
@@ -1014,7 +1050,7 @@
     setChrome({ back: true, title: 'Estatísticas' });
     const lp = langPrefix();
     const hidden = new Set(state.settings.hidden);
-    const visible = DATA.sets.filter((s) => !hidden.has(s.id));
+    const visible = DATA.sets.filter((s) => !hidden.has(s.id) && langCards(s));
     let have = 0, total = 0, cardsHave = 0, cards = 0;
     const perSet = visible.map((s) => { const st = setStats(s); have += st.have; total += st.total; cardsHave += st.cardsHave; cards += st.cards; return [s, st]; });
     let physical = 0, dupes = 0;
@@ -1068,12 +1104,13 @@
       }).join('');
       chanceHtml = `
         <label class="ctl">Coleção <select id="st-set">${boosterSets.map((s) => `<option value="${esc(s.id)}"${s.id === cs.id ? ' selected' : ''}>${esc(sname(s))}</option>`).join('')}</select></label>
+        <p class="muted">${PACK_INFO[curLang()]} ${curLang() === 'pt' ? 'As chances das raras seguem o booster inglês (mesmo espaço de rara e de IR/SIR); comuns, incomuns e reverses vêm em menor quantidade. A Copag não divulga números oficiais.' : 'Taxas medidas pelo TCGplayer em mais de 5 mil pacotes de Mega Evolution.'}</p>
         ${worst ? `<p class="chance-head">Para completar só abrindo boosters: <b>~${fmtInt(worst[1])} boosters</b>, limitado pela raridade mais difícil (${esc(RATE_LABEL[worst[0]])}).</p>` : '<p class="chance-head"><b>Tudo o que vem em booster já está marcado.</b></p>'}
         <div class="table-wrap"><table class="stable">
           <thead><tr><th>Tipo</th><th>Tenho</th><th title="Chance de vir uma carta nova desse tipo em cada booster">Nova por booster</th><th>Boosters p/ completar</th></tr></thead>
           <tbody>${body}</tbody></table></div>
         <details class="rates"><summary>Ajustar taxas de abertura</summary>
-          <p class="muted">Médias aproximadas para os boosters do bloco Mega. Mude se você tiver números melhores; vale para todas as coleções.</p>
+          <p class="muted">Valores do booster ${curLang() === 'pt' ? 'em português' : 'em inglês'}; o outro idioma tem os seus. Mude se tiver números melhores (vale para todas as coleções deste idioma).</p>
           <div class="rates-grid">${Object.keys(RATE_DEFAULT).map((k) => {
             const per = r[k] >= 1;
             return `<label>${esc(RATE_LABEL[k])}<span class="rate-in">${per ? '' : '1 a cada'}
@@ -1089,7 +1126,7 @@
     const achDone = ach.filter((a) => a.done).length;
     main.innerHTML = `<div class="stats">
       <section class="hero-sum">
-        <h2>Estatísticas <span class="lang-tag">${isPt() ? 'em português' : 'em inglês'}</span></h2>
+        <h2>Estatísticas <span class="lang-tag">coleção em ${isPt() ? 'português' : 'inglês'}</span></h2>
         <div class="sum-stats">
           <div><b>${pctTxt(total ? have / total : 0)}</b><span>do master set</span></div>
           <div><b>${have.toLocaleString('pt-BR')}</b><span>de ${total.toLocaleString('pt-BR')} variantes</span></div>
@@ -1126,11 +1163,15 @@
     for (const inp of main.querySelectorAll('[data-rate]')) inp.addEventListener('change', () => {
       const v = parseFloat(inp.value);
       if (!(v > 0)) return;
-      state.settings.rates = { ...(state.settings.rates || {}), [inp.dataset.rate]: inp.dataset.kind === 'per' ? v : 1 / v };
+      saveRate(inp.dataset.rate, inp.dataset.kind === 'per' ? v : 1 / v);
       save(); renderStats(); $('#chances').scrollIntoView(); $('#chances details').open = true;
     });
     const rr = $('#rates-reset');
-    if (rr) rr.addEventListener('click', () => { state.settings.rates = null; save(); renderStats(); $('#chances').scrollIntoView(); });
+    if (rr) rr.addEventListener('click', () => {
+      const r = state.settings.rates && (state.settings.rates.pt || state.settings.rates.en) ? { ...state.settings.rates } : {};
+      delete r[curLang()];
+      state.settings.rates = r; save(); renderStats(); $('#chances').scrollIntoView();
+    });
   }
 
   // Barras por semana (uma série: dispensa legenda; o título nomeia). Dica ao passar o mouse com <title>.
@@ -1166,17 +1207,16 @@
 
   /* ---------------- Idioma ---------------- */
   function syncLangBtn() {
-    const b = $('#btn-lang');
-    b.textContent = isPt() ? 'PT' : 'EN';
-    b.setAttribute('aria-label', isPt() ? 'Idioma das cartas: português. Trocar para inglês' : 'Card language: English. Switch to Portuguese');
-    b.title = isPt() ? 'Cartas em português (toque para inglês)' : 'Cards in English (tap for Portuguese)';
+    for (const b of document.querySelectorAll('#lang-seg [data-lang]')) b.setAttribute('aria-pressed', b.dataset.lang === curLang());
+    document.documentElement.dataset.lang = curLang();
   }
   function setLang(lang) {
     state.settings.lang = lang === 'en' ? 'en' : 'pt';
     save(); syncLangBtn();
     if (current.view === 'set') {
       const y = window.scrollY;
-      setChrome({ back: true, title: sname(current.set), codeTxt: `${code(current.set)} · ${fmtDate(current.set.date)}`, setMode: true });
+      if (!langCards(current.set)) { location.hash = '#/'; toast(`${sname(current.set)} não foi lançada ${isPt() ? 'em português' : 'em inglês'}`); return; }
+      setChrome({ back: true, title: sname(current.set), codeTxt: `${code(current.set)} · ${fmtDate(current.set.date)} · ${isPt() ? 'coleção PT' : 'coleção EN'}`, setMode: true });
       renderCats(); updateProgress(); renderSet(); window.scrollTo(0, y);
       if (!$('#sheet').hidden && sheetIdx != null) renderSheet();
     } else if (current.view === 'settings') renderSettings();
@@ -1185,7 +1225,11 @@
     else renderHome();
     toast(isPt() ? 'Coleção em português' : 'Coleção em inglês');
   }
-  $('#btn-lang').addEventListener('click', () => setLang(isPt() ? 'en' : 'pt'));
+  $('#lang-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lang]');
+    if (b && b.dataset.lang !== curLang()) setLang(b.dataset.lang);
+  });
+  main.addEventListener('click', (e) => { const b = e.target.closest('[data-switch-lang]'); if (b) setLang(b.dataset.switchLang); });
 
   /* ---------------- Ajustes ---------------- */
   function renderSettings() {
@@ -1230,7 +1274,7 @@
 
       <div class="panel">
         <h3>Coleções exibidas</h3>
-        ${DATA.sets.map((set) => `<label class="opt" for="vis-${esc(set.id)}"><div><strong>${esc(sname(set))}</strong><small>${esc(code(set))} · ${esc(fmtDate(set.date))} · ${set.cards.length} cartas</small></div>
+        ${DATA.sets.map((set) => `<label class="opt" for="vis-${esc(set.id)}"><div><strong>${esc(sname(set))}</strong><small>${esc(code(set))} · ${esc(fmtDate(set.date))} · ${langCards(set) ? `${langCards(set)} cartas em ${LANG_NAME[langPrefix().slice(0, 2)]}` : `não lançada em ${LANG_NAME[langPrefix().slice(0, 2)]}`}</small></div>
           <span class="switch"><input type="checkbox" id="vis-${esc(set.id)}" data-set="${esc(set.id)}" ${hidden.has(set.id) ? '' : 'checked'}><span></span></span></label>`).join('')}
       </div>
 

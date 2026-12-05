@@ -28,8 +28,15 @@ Funciona no computador e no celular, pode ser instalado na tela inicial e funcio
 
 ## Idiomas
 
-Português e inglês são **coleções separadas**, cada uma com o próprio progresso. O botão PT/EN no topo
-troca a coleção, os nomes e as imagens das cartas.
+Português e inglês são **dois master sets separados**, cada um com o próprio progresso, a própria lista de cartas
+(ex.: só 87 das 119 promos MEP saíram em português; carimbos de GameStop/EB Games não existem no Brasil) e as
+próprias taxas de booster. O seletor PT/EN no topo (verde = português, azul = inglês) e os dois cartões do início
+trocam a coleção.
+
+**Taxas de booster** (Estatísticas › Chances): inglês = 10 cartas, com taxas do TCGplayer (5 mil+ pacotes de Mega
+Evolution: RR 1/5, Full Art 1/12, IR 1/9, SIR 1/101, Gold 1/1.260). Português (Copag) = 6 cartas; a Copag não divulga
+a distribuição, então o app supõe a mesma rara e o mesmo espaço de IR/SIR do inglês, com menos comuns, incomuns e
+reverses. Dá para ajustar as taxas de cada idioma.
 
 ## Sincronizar celular e computador (login com Google)
 
